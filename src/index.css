@@ -1,0 +1,403 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-body: 'DM Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-mono: 'IBM Plex Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-body);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.hero-dot-grid {
+  background-image: radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-panel-in {
+  animation: panelIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-panel-in {
+    animation: none;
+  }
+}
+
+/* Vibrant Ambient Canvas & Neon Glow System */
+.app-neon-canvas {
+  background-color: #f4f7fc;
+  background-image:
+    radial-gradient(at 0% 0%, rgba(59, 130, 246, 0.08) 0px, transparent 48%),
+    radial-gradient(at 100% 0%, rgba(168, 85, 247, 0.08) 0px, transparent 45%),
+    radial-gradient(at 50% 100%, rgba(16, 185, 129, 0.06) 0px, transparent 50%);
+}
+
+.dark .app-neon-canvas {
+  background-color: #060a14;
+  background-image:
+    radial-gradient(at 8% 4%, rgba(37, 99, 235, 0.2) 0px, transparent 42%),
+    radial-gradient(at 92% 8%, rgba(139, 92, 246, 0.18) 0px, transparent 40%),
+    radial-gradient(at 85% 92%, rgba(6, 182, 212, 0.12) 0px, transparent 42%),
+    radial-gradient(at 12% 88%, rgba(16, 185, 129, 0.1) 0px, transparent 42%);
+}
+
+/* Sidebar ambient electric glow */
+.sidebar-neon-shell {
+  background: linear-gradient(180deg, #070d1d 0%, #090f22 50%, #070b18 100%);
+  box-shadow: 1px 0 28px rgba(37, 99, 235, 0.14);
+}
+
+.neon-brand-text {
+  background: linear-gradient(90deg, #38bdf8 0%, #60a5fa 45%, #a78bfa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.45));
+}
+
+.neon-header-line {
+  position: relative;
+}
+
+.neon-header-line::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    rgba(59, 130, 246, 0.65) 0%,
+    rgba(139, 92, 246, 0.65) 35%,
+    rgba(6, 182, 212, 0.65) 70%,
+    rgba(16, 185, 129, 0.55) 100%
+  );
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.dark .neon-header-line::after {
+  opacity: 0.95;
+  box-shadow: 0 0 12px rgba(96, 165, 250, 0.5);
+}
+
+/* Subtle tasteful glow on interactive cards across the whole site */
+.dark main section,
+.dark main .rounded-2xl.border {
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.08), 0 8px 28px -12px rgba(2, 6, 23, 0.8);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.dark main section:hover,
+.dark main .rounded-2xl.border:hover {
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.2), 0 0 24px -8px rgba(59, 130, 246, 0.28);
+}
+
+/* Luminous primary action buttons across the whole app */
+main button.bg-\[\#2563EB\],
+aside button.bg-\[\#2563EB\],
+.neon-cta-btn {
+  box-shadow: 0 4px 16px -4px rgba(37, 99, 235, 0.5);
+  transition: box-shadow 180ms ease, transform 160ms ease, background-color 160ms ease;
+}
+
+main button.bg-\[\#2563EB\]:hover,
+aside button.bg-\[\#2563EB\]:hover,
+.neon-cta-btn:hover {
+  box-shadow: 0 0 22px -2px rgba(59, 130, 246, 0.72), 0 6px 20px -4px rgba(37, 99, 235, 0.55);
+}
+
+/* Glowing countdown text */
+.neon-countdown {
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+}
+
+.dark .neon-countdown {
+  color: #67e8f9;
+  text-shadow: 0 0 14px rgba(34, 211, 238, 0.55);
+}
+
+/* Crisp custom scrollbars for dark sidebar */
+.sidebar-neon-shell nav::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar-neon-shell nav::-webkit-scrollbar-thumb {
+  background: rgba(96, 165, 250, 0.28);
+  border-radius: 999px;
+}
+
+@media print {
+  .app-neon-canvas,
+  .dark .app-neon-canvas {
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+  .neon-header-line::after {
+    display: none !important;
+  }
+  .dark main section,
+  .dark main .rounded-2xl.border {
+    box-shadow: none !important;
+  }
+}
+
+/* MathJax v3 inline alignment fix */
+mjx-container:not([display="true"]) {
+  display: inline-block !important;
+  vertical-align: middle;
+  margin: 0 0.12em;
+}
+
+mjx-container[display="true"] {
+  display: block !important;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+}
+
+.boardmate-svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.75rem auto;
+}
+
+@layer components {
+  .boardmate-paper {
+    font-feature-settings: "kern" 1, "liga" 1;
+  }
+
+  .boardmate-paper .paper-masthead {
+    border: 1.5px solid #cbd5e1;
+    border-radius: 0.5rem;
+    padding: 0.9rem 1.1rem;
+    text-align: center;
+    background: #ffffff;
+    color: #0f172a;
+    margin-bottom: 1rem;
+  }
+
+  .dark .boardmate-paper .paper-masthead {
+    border-color: #334155;
+    background: #0f172a;
+    color: #f8fafc;
+  }
+
+  .boardmate-paper .paper-instructions {
+    border: 1px solid #cbd5e1;
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    background: #f8fafc;
+    color: #1e293b;
+    font-size: 0.8125rem;
+    margin-bottom: 1rem;
+  }
+
+  .dark .boardmate-paper .paper-instructions {
+    border-color: #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+  }
+
+  .boardmate-paper .paper-section-bar {
+    background: #0f2942;
+    color: #ffffff;
+    font-weight: 700;
+    text-align: center;
+    padding: 0.45rem 0.9rem;
+    border-radius: 0.375rem;
+    margin: 1.15rem 0 0.75rem;
+    font-size: 0.92rem;
+    letter-spacing: 0.015em;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .boardmate-paper .paper-error-box {
+    border: 1px solid #fca5a5;
+    background: #fef2f2;
+    color: #7f1d1d;
+    border-radius: 0.5rem;
+    padding: 0.65rem 0.9rem;
+    margin: 0.5rem 0;
+    font-size: 0.85rem;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .dark .boardmate-paper .paper-error-box {
+    border-color: rgba(244, 63, 94, 0.45);
+    background: rgba(136, 19, 55, 0.25);
+    color: #fecdd3;
+  }
+
+  .boardmate-paper .paper-source-box {
+    border: 1px solid #cbd5e1;
+    background: #f1f5f9;
+    color: #0f172a;
+    border-radius: 0.5rem;
+    padding: 0.7rem 0.95rem;
+    margin: 0.55rem 0;
+    font-size: 0.85rem;
+  }
+
+  .dark .boardmate-paper .paper-source-box {
+    border-color: #334155;
+    background: rgba(30, 41, 59, 0.75);
+    color: #e2e8f0;
+  }
+
+  .boardmate-paper .hindi-box-format {
+    border: 1.5px dashed #64748b;
+    border-radius: 0.5rem;
+    padding: 0.65rem 0.9rem;
+    text-align: center;
+    background: #f8fafc;
+    margin: 0.5rem 0;
+  }
+
+  .dark .boardmate-paper .hindi-box-format {
+    background: rgba(30, 41, 59, 0.5);
+    border-color: #64748b;
+  }
+
+  .boardmate-paper table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0.65rem 0;
+    font-size: 0.82rem;
+  }
+
+  .boardmate-paper th,
+  .boardmate-paper td {
+    border: 1px solid #cbd5e1;
+    padding: 0.45rem 0.6rem;
+    vertical-align: top;
+    text-align: left;
+  }
+
+  .dark .boardmate-paper th,
+  .dark .boardmate-paper td {
+    border-color: #334155;
+  }
+
+  .boardmate-paper th {
+    background: #0f2942;
+    color: #ffffff;
+    font-weight: 600;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
+
+.canvas-pdf-print-portal {
+  display: none;
+}
+
+/* A4 Print Stylesheet for Sample Papers, Notes, Maps & Mock Reports */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 13mm 16mm 13mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 10.5pt !important;
+  }
+
+  body.printing-canvas-pdf #root {
+    display: none !important;
+  }
+
+  body.printing-canvas-pdf .canvas-pdf-print-portal {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .canvas-pdf-print-page {
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .canvas-pdf-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-surface {
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  .map-print-surface svg {
+    max-height: none !important;
+    height: auto !important;
+    width: 100% !important;
+  }
+
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+}

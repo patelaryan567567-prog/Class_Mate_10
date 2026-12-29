@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "BoardMate 10 student configuration, selected CBSE Class 10 subjects, and completed NCERT chapters.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mathTrack": { "type": "string", "enum": ["standard", "basic"] },
+        "selectedSubjects": { "type": "array", "description": "Selected CBSE Class 10 subject IDs (max 10)." },
+        "completedChapters": { "type": "array", "description": "Completed NCERT chapter IDs (max 150)." },
+        "targetPercentage": { "type": "number" },
+        "dailyStudyHours": { "type": "number" },
+        "sprintDays": { "type": "number" },
+        "selectedExamId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "questionsAttempted": { "type": "number" },
+        "questionsCorrect": { "type": "number" },
+        "studyMinutesTotal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "mathTrack", "selectedSubjects", "completedChapters", "targetPercentage", "dailyStudyHours", "sprintDays", "selectedExamId", "questionsAttempted", "questionsCorrect", "studyMinutesTotal", "createdAt", "updatedAt"]
+    },
+    "StudyTarget": {
+      "title": "StudyTarget",
+      "description": "A daily study target checklist item.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "phase": { "type": "string", "enum": ["Phase 1", "Phase 2", "Phase 3", "Phase 4"] },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "text", "subject", "phase", "completed", "createdAt", "updatedAt"]
+    },
+    "SavedPaper": {
+      "title": "SavedPaper",
+      "description": "An AI-generated CBSE Class 10 practice paper and its marking scheme.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "mode": { "type": "string", "enum": ["Board Simulator", "Practice Paper", "Challenge Paper"] },
+        "setLabel": { "type": "string", "enum": ["Set A", "Set B", "Set C"] },
+        "scope": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "difficulty": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "totalMarks": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "paperContent": { "type": "string", "minLength": 1, "maxLength": 180000 },
+        "markingSchemeContent": { "type": "string", "minLength": 0, "maxLength": 120000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "subject", "mode", "setLabel", "scope", "difficulty", "totalMarks", "durationMinutes", "paperContent", "markingSchemeContent", "createdAt"]
+    },
+    "MockAttempt": {
+      "title": "MockAttempt",
+      "description": "A completed mock examination or chapter quiz attempt.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "timeSpentSeconds": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "incorrectCount": { "type": "number" },
+        "unattemptedCount": { "type": "number" },
+        "weakChapters": { "type": "array", "description": "Weak chapters identified (max 25)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "subject", "score", "maxScore", "accuracy", "timeSpentSeconds", "correctCount", "incorrectCount", "unattemptedCount", "weakChapters", "createdAt"]
+    },
+    "MistakeEntry": {
+      "title": "MistakeEntry",
+      "description": "A tracked student mistake for targeted revision.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "chapter": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "attemptedAnswer": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "correctAnswer": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["Conceptual mistake", "Calculation mistake", "Incorrect formula", "Misreading the question", "Incomplete answer", "Incorrect map location", "Grammar or presentation mistake"] },
+        "explanation": { "type": "string", "minLength": 0, "maxLength": 2500 },
+        "mastered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subject", "chapter", "question", "attemptedAnswer", "correctAnswer", "category", "explanation", "mastered", "createdAt", "updatedAt"]
+    },
+    "PersonalNote": {
+      "title": "PersonalNote",
+      "description": "Student personal revision note or spaced-repetition flashcard.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "chapter": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 15000 },
+        "intervalDays": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "subject", "chapter", "title", "content", "intervalDays", "createdAt", "updatedAt"]
+    },
+    "BookmarkItem": {
+      "title": "BookmarkItem",
+      "description": "Bookmarked PYQ or resource reference.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "itemId", "subject", "label", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/StudentProfile" },
+      "description": "Student profile and academic preferences (private to owner)."
+    },
+    "/users/{userId}/targets/{targetId}": {
+      "schema": { "$ref": "#/entities/StudyTarget" },
+      "description": "Student daily study targets."
+    },
+    "/users/{userId}/savedPapers/{paperId}": {
+      "schema": { "$ref": "#/entities/SavedPaper" },
+      "description": "Saved AI-generated sample papers."
+    },
+    "/users/{userId}/mockAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/MockAttempt" },
+      "description": "Completed mock examination and quiz attempts."
+    },
+    "/users/{userId}/mistakes/{mistakeId}": {
+      "schema": { "$ref": "#/entities/MistakeEntry" },
+      "description": "Student mistake notebook entries."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/PersonalNote" },
+      "description": "Student personal revision notes."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/BookmarkItem" },
+      "description": "Bookmarked PYQ items."
+    }
+  }
+}

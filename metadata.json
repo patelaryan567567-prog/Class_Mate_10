@@ -1,0 +1,6 @@
+{
+  "name": "BoardMate 10 — CBSE Class 10 Board Prep",
+  "description": "Complete AI-powered CBSE Class 10 Board Examination 2027 preparation platform with official blueprints, AI sample papers, NCERT learning hubs, SST interactive map lab, PYQ bank, mock tests, mistake book, and 45-day sprint planner.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
