@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -17,12 +17,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { AI_SET02_BENCHMARKS, EMBEDDED_SQPS, PYQ_BANK } from '../data/pyqsAndSqps';
+import { AI_ALL_BENCHMARKS, EMBEDDED_SQPS, PYQ_BANK } from '../data/pyqsAndSqps';
 import { SUBJECT_CONFIGS, SUBJECT_MAP } from '../data/subjectsAndDatesheet';
 import { getSubjectTheme } from '../utils/subjectTheme';
 import { MathContent } from './MathContent';
 import { PdfCanvasViewer, downloadPdfSafely, printCanvasPdfPages } from './PdfCanvasViewer';
-import type { EmbeddedSqpDoc, MistakeCategory, PyqQuestion, SubjectId } from '../types/boardmate';
+import { PaperExamTimer } from './PaperExamTimer';
+import type { AiBenchmarkPaper, EmbeddedSqpDoc, MistakeCategory, PyqQuestion, SubjectId } from '../types/boardmate';
 
 interface PyqSqpLibraryViewProps {
   bookmarkedIds: string[];
@@ -48,6 +49,7 @@ export function PyqSqpLibraryView({
   onToast,
 }: PyqSqpLibraryViewProps) {
   const [libraryTab, setLibraryTab] = useState<'sqps' | 'benchmarks' | 'pyqs'>('sqps');
+  const [benchSetFilter, setBenchSetFilter] = useState<'all' | '01' | '02' | '03'>('all');
 
   // SQP Modal Viewer (Interactive HTML + Direct Official/AI PDF Tabs)
   const [activeDoc, setActiveDoc] = useState<EmbeddedSqpDoc | null>(null);
@@ -73,6 +75,28 @@ export function PyqSqpLibraryView({
 
   const docPdfContainerRef = useRef<HTMLDivElement | null>(null);
   const localPdfContainerRef = useRef<HTMLDivElement | null>(null);
+  const docScrollRef = useRef<HTMLDivElement | null>(null);
+  const docMsRef = useRef<HTMLDivElement | null>(null);
+  const pendingDocScrollRef = useRef<'paper' | 'ms' | null>(null);
+
+  useEffect(() => {
+    const target = pendingDocScrollRef.current;
+    if (!target || !activeDoc) return;
+    pendingDocScrollRef.current = null;
+    const t = window.setTimeout(() => {
+      const container = docScrollRef.current;
+      if (!container) return;
+      if (target === 'paper') {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (docMsRef.current) {
+        const cRect = container.getBoundingClientRect();
+        const tRect = docMsRef.current.getBoundingClientRect();
+        const nextTop = Math.max(0, container.scrollTop + (tRect.top - cRect.top) - 16);
+        container.scrollTo({ top: nextTop, behavior: 'smooth' });
+      }
+    }, 70);
+    return () => window.clearTimeout(t);
+  }, [activeDoc, docMode]);
 
   const closeDocViewer = () => {
     setActiveDoc(null);
@@ -86,22 +110,32 @@ export function PyqSqpLibraryView({
     setDocMode(mode);
     setDocZoom(100);
     document.body.style.overflow = 'hidden';
+    pendingDocScrollRef.current = mode === 'ms' ? 'ms' : mode === 'paper' ? 'paper' : null;
   };
 
-  const openBenchmarkBySubject = (subjectId: SubjectId) => {
-    const matched = EMBEDDED_SQPS.find((d) => d.subjectId === subjectId);
-    if (matched?.aiBenchmarkPdfUrl) {
-      openSqpModal(matched, 'pdf-ai');
+  const handleSwitchDocMode = (mode: DocViewerMode) => {
+    if (mode === 'paper' && docMode === 'paper') {
+      docScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    const bench = AI_SET02_BENCHMARKS.find((b) => b.subjectId === subjectId);
-    if (bench) {
-      setLocalPdfData(null);
-      setLocalPdfUrl(bench.pdfUrl);
-      setPdfFileName(`${bench.title}.pdf`);
-      setPdfZoom(100);
-      document.body.style.overflow = 'hidden';
+    if (mode === 'ms' && (docMode === 'ms' || docMode === 'split') && docMsRef.current && docScrollRef.current) {
+      const cRect = docScrollRef.current.getBoundingClientRect();
+      const tRect = docMsRef.current.getBoundingClientRect();
+      const nextTop = Math.max(0, docScrollRef.current.scrollTop + (tRect.top - cRect.top) - 16);
+      docScrollRef.current.scrollTo({ top: nextTop, behavior: 'smooth' });
+      return;
     }
+    setDocMode(mode);
+    if (mode === 'ms') pendingDocScrollRef.current = 'ms';
+    if (mode === 'paper') pendingDocScrollRef.current = 'paper';
+  };
+
+  const openBenchmarkPaper = (bench: AiBenchmarkPaper) => {
+    setLocalPdfData(null);
+    setLocalPdfUrl(bench.pdfUrl);
+    setPdfFileName(`${bench.title}.pdf`);
+    setPdfZoom(100);
+    document.body.style.overflow = 'hidden';
   };
 
   const handleLocalPdfSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -197,10 +231,10 @@ export function PyqSqpLibraryView({
               CBSE Class X · 2026–27 Question Vault
             </div>
             <h1 className="text-xl md:text-2xl font-bold">
-              Official SQPs, Set 02 Benchmarks &amp; PYQ Bank
+              Official SQPs, Practice Sets 01–03 &amp; PYQ Bank
             </h1>
             <p className="text-xs md:text-sm text-blue-100/90 max-w-2xl">
-              10 official CBSE Sample Papers &amp; Marking Schemes, 5 AI Competency Set 02 PDFs, searchable PYQs, and Edge-safe built-in PDF reader.
+              10 official CBSE Sample Papers &amp; Marking Schemes, 15 ready-to-use AI Practice PDFs (Sets 01, 02 &amp; 03), searchable PYQs, and Edge-safe built-in PDF reader.
             </p>
           </div>
 
@@ -228,7 +262,7 @@ export function PyqSqpLibraryView({
               libraryTab === 'benchmarks' ? 'bg-white text-[#2563EB] shadow-sm' : 'text-white/90 hover:bg-white/10'
             }`}
           >
-            AI Set 02 (5 PDFs)
+            Sets 01–03 (15 PDFs)
           </button>
           <button
             type="button"
@@ -245,7 +279,7 @@ export function PyqSqpLibraryView({
       {/* Single Official Source Banner */}
       <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs text-slate-800 dark:text-slate-100">
-          <strong>Official CBSE Academic Portal:</strong> Official 2026–27 Class X SQP &amp; Marking Scheme PDFs are embedded directly below for instant in-app reading, separate from AI Set 02 practice papers.
+          <strong>Official CBSE Academic Portal:</strong> Official 2026–27 Class X SQP &amp; Marking Scheme PDFs are embedded directly below for instant in-app reading, separate from AI Practice Sets 01–03.
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs font-semibold shrink-0">
           <a
@@ -374,13 +408,37 @@ export function PyqSqpLibraryView({
 
       {libraryTab === 'benchmarks' && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/30 p-4 text-xs text-amber-950 dark:text-amber-100">
-            <strong>AI Practice Benchmark Papers (Set 02 — Not Official CBSE Releases):</strong> Model papers aligned strictly to the 2026–27 CBSE assessment blueprint (50% Competency, 20% MCQ, 30% Constructed) with embedded diagrams, data charts, and SWOT stimuli.
+          <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/75 dark:bg-amber-950/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-100">
+            <div>
+              <strong>AI Practice Benchmark Papers (Sets 01, 02 &amp; 03 — Not Official CBSE Releases):</strong> 15 model papers aligned strictly to the 2026–27 CBSE blueprint (50% Competency, 20% MCQ, 30% Constructed).
+            </div>
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-amber-200/80 dark:border-amber-800 shrink-0">
+              {([
+                { id: 'all', label: 'All (15)' },
+                { id: '01', label: 'Set 01' },
+                { id: '02', label: 'Set 02' },
+                { id: '03', label: 'Set 03' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setBenchSetFilter(opt.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${
+                    benchSetFilter === opt.id
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {AI_SET02_BENCHMARKS.map((bench) => {
+            {AI_ALL_BENCHMARKS.filter((b) => benchSetFilter === 'all' || (b.setNumber ?? '02') === benchSetFilter).map((bench) => {
               const theme = getSubjectTheme(bench.subjectId);
+              const setNum = bench.setNumber ?? '02';
               return (
                 <div
                   key={bench.id}
@@ -417,14 +475,14 @@ export function PyqSqpLibraryView({
                     <div className="flex items-center gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                       <button
                         type="button"
-                        onClick={() => openBenchmarkBySubject(bench.subjectId)}
+                        onClick={() => openBenchmarkPaper(bench)}
                         className={`flex-1 min-h-[40px] py-2 px-3 rounded-xl ${theme.stripClass} hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap`}
                       >
-                        <FileText className="w-3.5 h-3.5" /> Preview Set 02
+                        <FileText className="w-3.5 h-3.5" /> Preview {bench.setTag}
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleSafeDownload(bench.pdfUrl, `BoardMate-Set02-${bench.code}-2026-27.pdf`)}
+                        onClick={() => handleSafeDownload(bench.pdfUrl, `BoardMate-Set${setNum}-${bench.code}-2026-27.pdf`)}
                         className="min-h-[40px] py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" /> PDF
@@ -659,7 +717,7 @@ export function PyqSqpLibraryView({
               <div className="w-full flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
                 <button
                   type="button"
-                  onClick={() => setDocMode('paper')}
+                  onClick={() => handleSwitchDocMode('paper')}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
                     docMode === 'paper' ? 'bg-[#2563EB] text-white' : 'border border-slate-200 dark:border-slate-700'
                   }`}
@@ -668,7 +726,7 @@ export function PyqSqpLibraryView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDocMode('ms')}
+                  onClick={() => handleSwitchDocMode('ms')}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
                     docMode === 'ms' ? 'bg-emerald-700 text-white' : 'border border-slate-200 dark:border-slate-700'
                   }`}
@@ -677,7 +735,7 @@ export function PyqSqpLibraryView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDocMode('split')}
+                  onClick={() => handleSwitchDocMode('split')}
                   className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 ${
                     docMode === 'split' ? 'bg-[#0F2942] text-white' : 'border border-slate-200 dark:border-slate-700'
                   }`}
@@ -781,19 +839,39 @@ export function PyqSqpLibraryView({
                 />
               </div>
             ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 print-surface">
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <PaperExamTimer title={`${activeDoc.subjectLabel} (${activeDoc.code}) ${activeDoc.sourceTitle}`} />
+                <div ref={docScrollRef} className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 print-surface scroll-smooth">
                 {docMode === 'split' ? (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
                     <MathContent content={activeDoc.paperHtml} className="boardmate-paper" />
-                    <div className="lg:pl-6">
+                    <div ref={docMsRef} className="lg:pl-6 scroll-mt-4">
                       <MathContent content={activeDoc.markingSchemeHtml} className="boardmate-paper" />
                     </div>
                   </div>
-                ) : docMode === 'paper' ? (
-                  <MathContent content={activeDoc.paperHtml} className="boardmate-paper" />
                 ) : (
-                  <MathContent content={activeDoc.markingSchemeHtml} className="boardmate-paper" />
+                  <div className="space-y-8">
+                    <MathContent content={activeDoc.paperHtml} className="boardmate-paper" />
+                    {docMode === 'ms' && (
+                      <div ref={docMsRef} className="pt-6 border-t-2 border-emerald-600/40 scroll-mt-4">
+                        <div className="no-print mb-3 flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                            Official Marking Scheme
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchDocMode('paper')}
+                            className="text-xs font-semibold text-[#2563EB] dark:text-cyan-300 hover:underline whitespace-nowrap"
+                          >
+                            ↑ Back to Paper
+                          </button>
+                        </div>
+                        <MathContent content={activeDoc.markingSchemeHtml} className="boardmate-paper" />
+                      </div>
+                    )}
+                  </div>
                 )}
+                </div>
               </div>
             )}
           </div>

@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  AlertTriangle,
+  Archive,
   Atom,
   BarChart3,
   BookMarked,
@@ -8,18 +17,22 @@ import {
   Calculator,
   CalendarDays,
   ClipboardCheck,
+  Copy,
   FileArchive,
   FileText,
   FolderOpen,
   Globe2,
+  History,
   LayoutDashboard,
   LayoutGrid,
+  Loader2,
   LogIn,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
   PenTool,
+  RefreshCw,
   Search,
   Sun,
   Timer,
@@ -65,6 +78,10 @@ import { AnalyticsView, PdfDocumentCentreView } from './components/AnalyticsAndP
 import { AiDoubtSolverView } from './components/AiDoubtSolverView';
 import { QuickMenuModal } from './components/QuickMenuModal';
 import { FocusTimerWidget } from './components/FocusTimerWidget';
+import { SavedPapersView, type ActivePaperJobInfo } from './components/SavedPapersView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { StudyHistoryView } from './components/StudyHistoryView';
 import type {
   MistakeCategory,
   MistakeEntry,
@@ -239,6 +256,16 @@ const NAV_GROUPS: {
         dotClass: 'bg-fuchsia-300 shadow-[0_0_8px_#f0abfc]',
       },
       {
+        id: 'saved-papers',
+        label: 'Saved Papers',
+        icon: Archive,
+        iconClass: 'text-sky-400',
+        iconBgClass: 'bg-sky-500/15 border-sky-500/25',
+        activeClass: 'bg-gradient-to-r from-sky-600/35 to-indigo-600/15 border-sky-400/60 text-white',
+        activeGlow: '0 0 20px -4px rgba(14, 165, 233, 0.72), inset 0 0 12px rgba(14, 165, 233, 0.18)',
+        dotClass: 'bg-sky-300 shadow-[0_0_8px_#7dd3fc]',
+      },
+      {
         id: 'pyq-sqp',
         label: 'PYQs & SQPs',
         icon: FileArchive,
@@ -285,6 +312,16 @@ const NAV_GROUPS: {
         dotClass: 'bg-lime-300 shadow-[0_0_8px_#bef264]',
       },
       {
+        id: 'history',
+        label: 'Study History',
+        icon: History,
+        iconClass: 'text-indigo-400',
+        iconBgClass: 'bg-indigo-500/15 border-indigo-500/25',
+        activeClass: 'bg-gradient-to-r from-indigo-600/35 to-cyan-500/15 border-indigo-400/60 text-white',
+        activeGlow: '0 0 20px -4px rgba(99, 102, 241, 0.72), inset 0 0 12px rgba(99, 102, 241, 0.16)',
+        dotClass: 'bg-indigo-300 shadow-[0_0_8px_#a5b4fc]',
+      },
+      {
         id: 'pdf-centre',
         label: 'PDF & Sources',
         icon: FolderOpen,
@@ -325,6 +362,12 @@ export default function App() {
   // Auth state
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authHelp, setAuthHelp] = useState<{
+    title: string;
+    code: string;
+    detail: string;
+    showRedirect: boolean;
+  } | null>(null);
 
   // App Data
   const [profile, setProfile] = useState<StudentProfile>(DEFAULT_PROFILE);
@@ -342,6 +385,19 @@ export default function App() {
       return [];
     }
   });
+
+  // Background AI Paper Generation State (survives page navigation!)
+  const [paperJob, setPaperJob] = useState<ActivePaperJobInfo | null>(null);
+  const [paperJobError, setPaperJobError] = useState<string | null>(null);
+  const [lastCompletedPaper, setLastCompletedPaper] = useState<SavedPaper | null>(null);
+  const [jobNowMs, setJobNowMs] = useState(() => Date.now());
+  const paperAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!paperJob) return;
+    const id = window.setInterval(() => setJobNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [paperJob]);
 
   const pushToast = useCallback((title: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -379,6 +435,59 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  const signingInRef = useRef(false);
+
+  // Handle Google Sign-In redirect result (manual mobile fallback)
+  useEffect(() => {
+    const pending = (() => {
+      try {
+        return sessionStorage.getItem('bm_auth_redirect_pending') === '1';
+      } catch {
+        return false;
+      }
+    })();
+
+    getRedirectResult(auth)
+      .then((result) => {
+        try {
+          sessionStorage.removeItem('bm_auth_redirect_pending');
+        } catch {
+          // ignore
+        }
+        if (result?.user) {
+          setAuthHelp(null);
+          pushToast('Signed in! Your BoardMate 10 progress is now synced to the cloud.', 'success');
+        } else if (pending && !auth.currentUser) {
+          setAuthHelp({
+            title: 'Redirect Login Was Blocked by Browser Cookies',
+            code: 'redirect-storage-partitioned',
+            detail:
+              'Aapke phone ke browser ne cross-site login cookie block kar di (Chrome/Safari ITP). App link copy karke direct Chrome/Safari tab me open karein aur "Retry Google Popup" dabayein (ya Settings → Site settings → Third-party cookies allow karein).',
+            showRedirect: false,
+          });
+        }
+      })
+      .catch((err) => {
+        try {
+          sessionStorage.removeItem('bm_auth_redirect_pending');
+        } catch {
+          // ignore
+        }
+        const code = (err as { code?: string })?.code ?? 'auth/redirect-failed';
+        if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+          setAuthHelp({
+            title: 'Google Redirect Sign-In Failed',
+            code,
+            detail:
+              code === 'auth/unauthorized-domain'
+                ? `Domain "${window.location.hostname}" Firebase Authorized domains me added nahi hai. Isse Firebase Console → Authentication → Settings → Authorized domains me add karein.`
+                : 'Redirect login complete nahi hua. App ko direct Chrome ya Safari browser me khol kar "Retry Google Popup" try karein.',
+            showRedirect: false,
+          });
+        }
+      });
+  }, [pushToast]);
 
   // Boot Firestore connection check & Auth listener
   useEffect(() => {
@@ -464,12 +573,117 @@ export default function App() {
     }
   }, [authReady, user, profile, targets, savedPapers, mockAttempts, mistakes, personalNotes, bookmarkedIds]);
 
-  const handleSignIn = async () => {
+  const handleRedirectFallback = async () => {
     try {
+      try {
+        sessionStorage.setItem('bm_auth_redirect_pending', '1');
+      } catch {
+        // ignore
+      }
+      pushToast('Opening Google Sign-In...', 'info');
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err) {
+      try {
+        sessionStorage.removeItem('bm_auth_redirect_pending');
+      } catch {
+        // ignore
+      }
+      const code = (err as { code?: string })?.code ?? 'auth/redirect-failed';
+      setAuthHelp({
+        title: 'Could Not Start Redirect Login',
+        code,
+        detail:
+          err instanceof Error
+            ? err.message
+            : 'Please copy the app link and open it directly in Chrome or Safari.',
+        showRedirect: false,
+      });
+    }
+  };
+
+  const handleSignIn = async (forceTryPopup = false) => {
+    if (signingInRef.current) return;
+
+    const ua = navigator.userAgent || '';
+    const isInAppWebView =
+      /FBAN|FBAV|Instagram|WhatsApp|Telegram|Line\/|MicroMessenger|Snapchat|Twitter|LinkedInApp/i.test(ua) ||
+      (/Android/i.test(ua) && /; wv\)/i.test(ua));
+
+    if (isInAppWebView && !forceTryPopup) {
+      setAuthHelp({
+        title: 'Open in Chrome or Safari to Login',
+        code: 'in-app-webview',
+        detail:
+          'WhatsApp / Instagram / in-app browser ke andar Google security ke karan login block hota hai. Neeche "Copy App Link" dabayein aur Chrome ya Safari me open karke Sign In karein.',
+        showRedirect: false,
+      });
+      return;
+    }
+
+    const isInIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
+    signingInRef.current = true;
+    setAuthHelp(null);
+    try {
+      // ALWAYS try signInWithPopup first (even on phones & PWAs) because cross-origin
+      // signInWithRedirect breaks silently under Chrome/Safari third-party storage partitioning.
       await signInWithPopup(auth, googleProvider);
       pushToast('Signed in! Your BoardMate 10 progress is now synced to the cloud.', 'success');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Google Sign-In was cancelled.', 'warning');
+      const code = (err as { code?: string })?.code ?? 'auth/unknown';
+      const rawMsg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        pushToast('Sign-in popup band ho gaya. Login karne ke liye dubara tap karein.', 'info');
+        return;
+      }
+
+      if (code === 'auth/unauthorized-domain') {
+        setAuthHelp({
+          title: 'Domain Not Authorized in Firebase',
+          code,
+          detail: `Domain "${window.location.hostname}" Firebase Auth me allow nahi hai. Isse Firebase Console → Authentication → Settings → Authorized domains me add karein.`,
+          showRedirect: false,
+        });
+      } else if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        setAuthHelp({
+          title: 'Phone Blocked the Google Login Popup',
+          code,
+          detail: isInIframe
+            ? 'App abhi preview iframe ke andar hai. Link copy karke direct Chrome/Safari tab me open karein ya browser settings me popups allow karein.'
+            : 'Browser/PWA ne popup block kar diya. Neeche "Allow popups" karke Retry dabayein, ya "Try Redirect Login" try karein.',
+          showRedirect: !isInIframe,
+        });
+      } else if (code === 'auth/network-request-failed') {
+        setAuthHelp({
+          title: 'Network Connection Problem',
+          code,
+          detail: 'Internet slow ya unstable hai. Mobile data/Wi-Fi check karke Retry dabayein.',
+          showRedirect: false,
+        });
+      } else if (code === 'auth/web-storage-unsupported') {
+        setAuthHelp({
+          title: 'Cookies / Storage Blocked',
+          code,
+          detail: 'Private/Incognito mode band karein aur browser me cookies enable karke dubara Sign In karein.',
+          showRedirect: false,
+        });
+      } else {
+        setAuthHelp({
+          title: 'Google Login Could Not Complete',
+          code,
+          detail: `${rawMsg} — Neeche "Copy App Link" karke Chrome/Safari me try karein ya ye error code share karein.`,
+          showRedirect: !isInIframe,
+        });
+      }
+    } finally {
+      signingInRef.current = false;
     }
   };
 
@@ -600,22 +814,203 @@ export default function App() {
     }
   };
 
-  const handleSavePaper = async (paper: Omit<SavedPaper, 'id' | 'uid' | 'createdAtMs'>) => {
-    const item: SavedPaper = {
-      ...paper,
-      id: `paper_${Date.now()}`,
-      uid: user?.uid || 'guest',
-      createdAtMs: Date.now(),
-    };
-    setSavedPapers((prev) => [item, ...prev]);
-    if (user?.emailVerified) {
-      try {
-        await saveGeneratedPaper(user.uid, item);
-      } catch (err) {
-        console.error(err);
+  const handleSavePaper = useCallback(
+    async (paper: Omit<SavedPaper, 'id' | 'uid' | 'createdAtMs'>): Promise<SavedPaper> => {
+      const item: SavedPaper = {
+        ...paper,
+        id: `paper_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        uid: user?.uid || 'guest',
+        createdAtMs: Date.now(),
+      };
+      setSavedPapers((prev) => [item, ...prev]);
+      if (user?.emailVerified) {
+        try {
+          await saveGeneratedPaper(user.uid, item);
+        } catch (err) {
+          console.error(err);
+        }
       }
-    }
-  };
+      return item;
+    },
+    [user]
+  );
+
+  const handleCancelPaperJob = useCallback(() => {
+    paperAbortRef.current?.abort();
+    paperAbortRef.current = null;
+    setPaperJob(null);
+    pushToast('Background paper generation cancelled.', 'info');
+  }, [pushToast]);
+
+  const handleStartBackgroundPaper = useCallback(
+    async (params: {
+      subject: string;
+      subjectCode: string;
+      mode: 'Board Simulator' | 'Practice Paper' | 'Challenge Paper';
+      setLabel: 'Set A' | 'Set B' | 'Set C';
+      scope: string;
+      difficulty: string;
+      pyqStyle?: 'balanced' | 'pyq-heavy' | 'diagrams-focus';
+      totalMarks: number;
+      durationMinutes: number;
+      chapters: string[];
+      questionTypes: string[];
+      includeMarkingScheme: boolean;
+    }) => {
+      if (paperJob) {
+        pushToast(`Already generating "${paperJob.title}" in the background.`, 'warning');
+        return;
+      }
+      const nextTitle = `${params.subject} (${params.subjectCode}) · ${params.mode} ${params.setLabel}`;
+      const controller = new AbortController();
+      paperAbortRef.current = controller;
+      setPaperJobError(null);
+      setPaperJob({
+        id: `job_${Date.now()}`,
+        kind: 'paper',
+        title: nextTitle,
+        subject: params.subject,
+        mode: params.mode,
+        setLabel: params.setLabel,
+        totalMarks: params.totalMarks,
+        durationMinutes: params.durationMinutes,
+        startedAtMs: Date.now(),
+      });
+      setJobNowMs(Date.now());
+      pushToast(`Generating ${params.subject} ${params.setLabel} in background — you can switch pages anytime!`, 'info');
+
+      try {
+        const res = await fetch('/api/ai/sample-paper', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            subject: params.subject,
+            mode: params.mode,
+            setLabel: params.setLabel,
+            scope: params.scope,
+            difficulty: params.difficulty,
+            pyqStyle: params.pyqStyle ?? 'balanced',
+            totalMarks: params.totalMarks,
+            durationMinutes: params.durationMinutes,
+            chapters: params.chapters,
+            questionTypes: params.questionTypes,
+            includeMarkingScheme: params.includeMarkingScheme,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = data.message || 'Failed to generate sample paper.';
+          setPaperJobError(msg);
+          pushToast(msg, 'error');
+          return;
+        }
+        const saved = await handleSavePaper({
+          title: nextTitle,
+          subject: params.subject,
+          mode: params.mode,
+          setLabel: params.setLabel,
+          scope: params.scope,
+          difficulty: params.difficulty,
+          totalMarks: params.totalMarks,
+          durationMinutes: params.durationMinutes,
+          paperContent: data.paperContent || '',
+          markingSchemeContent: data.markingSchemeContent || '',
+        });
+        setLastCompletedPaper(saved);
+        pushToast(`${nextTitle} ready & auto-saved with MS in Saved Papers!`, 'success');
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const msg = 'Network error contacting AI generator. Check server status and retry.';
+        setPaperJobError(msg);
+        pushToast(msg, 'error');
+      } finally {
+        if (paperAbortRef.current === controller) {
+          paperAbortRef.current = null;
+          setPaperJob(null);
+        }
+      }
+    },
+    [paperJob, handleSavePaper, pushToast]
+  );
+
+  const handleStartBackgroundDrill = useCallback(
+    async (params: {
+      subject: string;
+      subjectShort: string;
+      chapter: string;
+      difficulty: string;
+      count: number;
+    }) => {
+      if (paperJob) {
+        pushToast(`Already generating "${paperJob.title}" in the background.`, 'warning');
+        return;
+      }
+      const nextTitle = `${params.subjectShort} · ${params.chapter} (${params.count} Qs · ${params.difficulty})`;
+      const controller = new AbortController();
+      paperAbortRef.current = controller;
+      setPaperJobError(null);
+      setPaperJob({
+        id: `drill_${Date.now()}`,
+        kind: 'drill',
+        title: nextTitle,
+        subject: params.subject,
+        mode: 'Practice Paper',
+        setLabel: 'Set A',
+        totalMarks: params.count * 2,
+        durationMinutes: Math.max(20, params.count * 3),
+        startedAtMs: Date.now(),
+      });
+      setJobNowMs(Date.now());
+      pushToast(`Generating chapter drill in background — auto-saves to Saved Papers!`, 'info');
+
+      try {
+        const res = await fetch('/api/ai/chapter-practice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            subject: params.subject,
+            chapter: params.chapter,
+            difficulty: params.difficulty,
+            count: params.count,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = data.message || 'Failed to generate chapter practice.';
+          setPaperJobError(msg);
+          pushToast(msg, 'error');
+          return;
+        }
+        const saved = await handleSavePaper({
+          title: nextTitle,
+          subject: params.subject,
+          mode: 'Practice Paper',
+          setLabel: 'Set A',
+          scope: params.chapter.slice(0, 80),
+          difficulty: params.difficulty,
+          totalMarks: Math.min(100, Math.max(10, params.count * 2)),
+          durationMinutes: Math.min(240, Math.max(20, params.count * 3)),
+          paperContent: data.questionsContent || '',
+          markingSchemeContent: data.markingSchemeContent || '',
+        });
+        setLastCompletedPaper(saved);
+        pushToast('Chapter drill ready & auto-saved with MS in Saved Papers!', 'success');
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const msg = 'Network error generating chapter practice. Please retry.';
+        setPaperJobError(msg);
+        pushToast(msg, 'error');
+      } finally {
+        if (paperAbortRef.current === controller) {
+          paperAbortRef.current = null;
+          setPaperJob(null);
+        }
+      }
+    },
+    [paperJob, handleSavePaper, pushToast]
+  );
 
   const handleDeletePaper = async (id: string) => {
     setSavedPapers((prev) => prev.filter((p) => p.id !== id));
@@ -772,7 +1167,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen flex flex-col lg:flex-row app-neon-canvas text-slate-900 dark:text-slate-100">
+      <div className="min-h-screen flex flex-col lg:flex-row app-neon-canvas text-slate-900 dark:text-slate-100 overflow-x-clip">
         {/* Desktop Sidebar (Neon-Accented BoardMate 10 Shell) */}
         <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-blue-500/20 sidebar-neon-shell text-slate-100 z-30">
           <div className="px-5 py-4 border-b border-slate-800/80 flex items-center justify-between gap-2 relative overflow-hidden">
@@ -814,6 +1209,14 @@ export default function App() {
                         <Icon className="w-3.5 h-3.5" />
                       </span>
                       <span className="truncate flex-1 text-left">{item.label}</span>
+                      {item.id === 'saved-papers' && paperJob && (
+                        <Loader2 className="w-3.5 h-3.5 text-cyan-300 animate-spin shrink-0" />
+                      )}
+                      {item.id === 'saved-papers' && !paperJob && savedPapers.length > 0 && (
+                        <span className="text-[10px] font-mono-num px-1.5 py-0.5 rounded-md bg-sky-500/20 text-sky-200 shrink-0">
+                          {savedPapers.length}
+                        </span>
+                      )}
                       {active && <span className={`w-2 h-2 rounded-full shrink-0 ${item.dotClass}`} />}
                     </button>
                   );
@@ -822,7 +1225,8 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="p-3 border-t border-slate-800/80 text-xs bg-[#050914]/80">
+          <div className="p-3 border-t border-slate-800/80 text-xs bg-[#050914]/80 space-y-2">
+            <PWAInstallButton variant="sidebar" onToast={pushToast} />
             {user ? (
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -841,7 +1245,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={handleSignIn}
+                onClick={() => void handleSignIn()}
                 className="neon-cta-btn w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-500 hover:brightness-110 text-white font-semibold inline-flex items-center justify-center gap-2 transition-all"
               >
                 <LogIn className="w-3.5 h-3.5" /> Sign In to Cloud Sync
@@ -851,9 +1255,9 @@ export default function App() {
         </aside>
 
         {/* Main Column */}
-        <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+        <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0 w-full">
           {/* Top Bar */}
-          <header className="no-print neon-header-line sticky top-0 z-20 bg-white/90 dark:bg-[#080e1d]/90 backdrop-blur-md px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
+          <header className="no-print neon-header-line sticky top-0 z-20 bg-white/90 dark:bg-[#080e1d]/90 backdrop-blur-md px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4 min-w-0 w-full">
             <div className="flex items-center gap-2 lg:hidden shrink-0">
               <button
                 type="button"
@@ -906,6 +1310,7 @@ export default function App() {
               <span className="neon-countdown hidden md:inline-block text-xs font-mono-num font-bold text-[#2563EB] dark:text-cyan-300 whitespace-nowrap pr-1">
                 {countdownBadge}
               </span>
+              <PWAInstallButton variant="header" onToast={pushToast} />
               <button
                 type="button"
                 onClick={() => setFocusTimerOpen(true)}
@@ -927,7 +1332,7 @@ export default function App() {
           </header>
 
           {/* Active Page Content */}
-          <main className="flex-1 p-4 md:p-8 pb-24 lg:pb-10 max-w-7xl w-full mx-auto">
+          <main className="flex-1 p-3.5 sm:p-5 md:p-8 pb-24 lg:pb-10 max-w-7xl w-full min-w-0 mx-auto overflow-x-clip">
             {activeTab === 'dashboard' && (
               <DashboardView
                 profile={profile}
@@ -947,8 +1352,26 @@ export default function App() {
                 profile={profile}
                 initialSubject={sqpSubjectHint}
                 savedPapers={savedPapers}
+                activeJob={paperJob}
+                jobError={paperJobError}
+                lastCompletedPaper={lastCompletedPaper}
+                onClearJobError={() => setPaperJobError(null)}
+                onStartBackgroundPaper={handleStartBackgroundPaper}
+                onStartBackgroundDrill={handleStartBackgroundDrill}
+                onCancelJob={handleCancelPaperJob}
+                onOpenSavedPapers={() => setActiveTab('saved-papers')}
                 onSavePaper={handleSavePaper}
                 onDeletePaper={handleDeletePaper}
+                onToast={pushToast}
+              />
+            )}
+            {activeTab === 'saved-papers' && (
+              <SavedPapersView
+                savedPapers={savedPapers}
+                activeJob={paperJob}
+                onCancelJob={handleCancelPaperJob}
+                onDeletePaper={handleDeletePaper}
+                onOpenGenerator={() => setActiveTab('ai-sqp')}
                 onToast={pushToast}
               />
             )}
@@ -1022,6 +1445,9 @@ export default function App() {
                 onClearInitialPrompt={() => setTutorInitialPrompt(null)}
                 onToast={pushToast}
               />
+            )}
+            {activeTab === 'history' && (
+              <StudyHistoryView onToast={pushToast} />
             )}
             {activeTab === 'pdf-centre' && (
               <PdfDocumentCentreView
@@ -1102,7 +1528,8 @@ export default function App() {
                 ))}
               </nav>
 
-              <div className="p-3 border-t border-slate-800/80 text-xs bg-[#050914]/80">
+              <div className="p-3 border-t border-slate-800/80 text-xs bg-[#050914]/80 space-y-2">
+                <PWAInstallButton variant="mobile-drawer" onToast={pushToast} />
                 {user ? (
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -1190,7 +1617,7 @@ export default function App() {
           }}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenFocusTimer={() => setFocusTimerOpen(true)}
-          onSignIn={handleSignIn}
+          onSignIn={() => void handleSignIn()}
           onSignOut={handleSignOut}
         />
 
@@ -1203,8 +1630,32 @@ export default function App() {
           onToast={pushToast}
         />
 
+        {/* Floating Background Paper Generation Status Bar */}
+        {paperJob && activeTab !== 'saved-papers' && (
+          <div className="no-print fixed bottom-18 lg:bottom-5 left-3 right-3 sm:right-auto sm:left-4 lg:left-[17rem] z-40 sm:max-w-sm rounded-2xl border border-blue-400/50 bg-[#0B192E]/95 text-white shadow-2xl backdrop-blur-md px-3.5 py-2.5 flex items-center gap-3">
+            <Loader2 className="w-4 h-4 text-cyan-300 animate-spin shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold truncate">{paperJob.title}</div>
+              <div className="text-[10px] text-cyan-200/90 font-mono-num">
+                Generating in background · {String(Math.floor(Math.max(0, jobNowMs - paperJob.startedAtMs) / 60000)).padStart(2, '0')}:
+                {String(Math.floor(Math.max(0, jobNowMs - paperJob.startedAtMs) / 1000) % 60).padStart(2, '0')} · Auto-saves MS
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('saved-papers')}
+              className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-cyan-200 text-[10px] font-semibold shrink-0"
+            >
+              View
+            </button>
+          </div>
+        )}
+
+        {/* Offline Connectivity Indicator */}
+        <OfflineIndicator />
+
         {/* Global Toast Stack */}
-        <div className="no-print fixed bottom-20 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm">
+        <div className="no-print fixed bottom-20 lg:bottom-5 right-4 z-50 space-y-2 max-w-[calc(100vw-2rem)] sm:max-w-sm">
           {toasts.map((t) => (
             <div
               key={t.id}
@@ -1222,6 +1673,75 @@ export default function App() {
             </div>
           ))}
         </div>
+        {/* Persistent Mobile Google Sign-In Help Modal */}
+        {authHelp && (
+          <div className="no-print fixed inset-0 z-[110] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                      {authHelp.title}
+                    </h3>
+                    <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 mt-0.5 break-all">
+                      Code: {authHelp.code}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAuthHelp(null)}
+                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white shrink-0"
+                  aria-label="Close sign-in help"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {authHelp.detail}
+              </p>
+
+              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 px-3 py-2 text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                URL: {window.location.origin}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSignIn(true)}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry Google Popup
+                </button>
+                {authHelp.showRedirect && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRedirectFallback()}
+                    className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2"
+                  >
+                    <LogIn className="w-3.5 h-3.5" /> Try Redirect Login
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard
+                      ?.writeText(window.location.href)
+                      .then(() => pushToast('App link copied! Paste in Chrome or Safari to login.', 'success'))
+                      .catch(() => pushToast(`Copy manually: ${window.location.href}`, 'info'));
+                  }}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy App Link (Open in Chrome/Safari)
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </ErrorBoundary>
   );

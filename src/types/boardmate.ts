@@ -13,6 +13,7 @@ export type SubjectId =
 export type NavTabId =
   | 'dashboard'
   | 'ai-sqp'
+  | 'saved-papers'
   | 'ncert-hub'
   | 'maths-centre'
   | 'science-centre'
@@ -24,6 +25,7 @@ export type NavTabId =
   | 'revision-planner'
   | 'analytics'
   | 'ai-tutor'
+  | 'history'
   | 'pdf-centre';
 
 export type MathTrack = 'standard' | 'basic';
@@ -120,6 +122,7 @@ export interface AiBenchmarkPaper {
   code: string;
   title: string;
   setTag: string;
+  setNumber?: '01' | '02' | '03';
   pages: number;
   maxMarks: number;
   timeAllowed: string;

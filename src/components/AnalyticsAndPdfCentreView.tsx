@@ -27,7 +27,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { NCERT_CHAPTERS } from '../data/ncertCurriculum';
-import { AI_SET02_BENCHMARKS, EMBEDDED_SQPS } from '../data/pyqsAndSqps';
+import { AI_ALL_BENCHMARKS, EMBEDDED_SQPS } from '../data/pyqsAndSqps';
+import { SST_MAP_LOCATIONS } from '../data/sstMapsData';
 import { OFFICIAL_RESOURCE_REGISTRY, SUBJECT_MAP } from '../data/subjectsAndDatesheet';
 import { computeCbseGrade, getSubjectTheme } from '../utils/subjectTheme';
 import { PdfCanvasViewer, downloadPdfSafely, printCanvasPdfPages } from './PdfCanvasViewer';
@@ -448,7 +449,7 @@ export function PdfDocumentCentreView({
             PDF, Document &amp; Source Centre
           </h1>
           <p className="text-xs md:text-sm text-slate-600 dark:text-slate-300 mt-1">
-            All 15 embedded 2026–27 PDFs (10 Official CBSE + 5 AI Set 02), printable packs, and verified CBSE portals.
+            All 25 embedded 2026–27 PDFs (10 Official CBSE + 15 AI Practice Sets 01–03), printable packs, and verified CBSE portals.
           </p>
         </div>
 
@@ -476,7 +477,9 @@ export function PdfDocumentCentreView({
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-2">
           <div className="text-xs text-slate-500">Printable SST Maps (2026–27)</div>
-          <div className="text-2xl font-extrabold font-mono-num text-amber-600 dark:text-amber-400">27 Pins</div>
+          <div className="text-2xl font-extrabold font-mono-num text-amber-600 dark:text-amber-400">
+            {SST_MAP_LOCATIONS.length} Pins
+          </div>
           <button
             type="button"
             onClick={onOpenMaps}
@@ -506,7 +509,7 @@ export function PdfDocumentCentreView({
         <div className="px-4 sm:px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              2026–27 Official CBSE PDFs &amp; AI Set 02 Library
+              2026–27 Official CBSE PDFs &amp; AI Practice Sets (01–03)
             </h2>
             <p className="text-xs text-slate-500">
               Edge-proof built-in canvas reader with A4 printing and direct downloads.
@@ -523,7 +526,9 @@ export function PdfDocumentCentreView({
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {EMBEDDED_SQPS.map((doc) => {
-            const bench = AI_SET02_BENCHMARKS.find((b) => b.subjectId === doc.subjectId);
+            const subjectBenches = AI_ALL_BENCHMARKS.filter((b) => b.subjectId === doc.subjectId).sort((a, b) =>
+              (a.setNumber ?? '02').localeCompare(b.setNumber ?? '02')
+            );
             const theme = getSubjectTheme(doc.subjectId);
             return (
               <div
@@ -537,102 +542,114 @@ export function PdfDocumentCentreView({
                       {doc.subjectLabel} · <span className="font-mono-num text-slate-500">Code {doc.code}</span>
                     </div>
                     <div className="text-slate-500 dark:text-slate-400">
-                      Official CBSE 2026–27 SQP + Marking Scheme{bench ? ` · ${bench.pages}-page AI Set 02` : ''}
+                      Official CBSE 2026–27 SQP + Marking Scheme
+                      {subjectBenches.length > 0 ? ` · ${subjectBenches.length} AI Practice Sets (01–03)` : ''}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pl-4 lg:pl-0">
-                  {doc.officialPaperPdfUrl && (
-                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openModalPdf(
-                            doc.officialPaperPdfUrl!,
-                            `${doc.subjectLabel} — Official CBSE SQP (2026–27)`,
-                            `CBSE-Official-SQP-${doc.code}-2026-27.pdf`
-                          )
-                        }
-                        className="min-h-[36px] px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[#2563EB]" /> Official SQP
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleSafeDownload(
-                            doc.officialPaperPdfUrl!,
-                            `CBSE-Official-SQP-${doc.code}-2026-27.pdf`
-                          )
-                        }
-                        title="Download Official SQP PDF"
-                        className="min-h-[36px] px-2.5 py-1.5 border-l border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
+                <div className="w-full lg:w-auto space-y-2 lg:space-y-0 lg:flex lg:flex-wrap lg:items-center lg:gap-2">
+                  {(doc.officialPaperPdfUrl || doc.officialMsPdfUrl) && (
+                    <div className="grid grid-cols-2 gap-2 lg:flex lg:items-center lg:gap-2">
+                      {doc.officialPaperPdfUrl && (
+                        <div className="flex w-full lg:w-auto rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openModalPdf(
+                                doc.officialPaperPdfUrl!,
+                                `${doc.subjectLabel} — Official CBSE SQP (2026–27)`,
+                                `CBSE-Official-SQP-${doc.code}-2026-27.pdf`
+                              )
+                            }
+                            className="flex-1 min-w-0 justify-center min-h-[36px] px-2 sm:px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0 text-[#2563EB]" /> Official SQP
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSafeDownload(
+                                doc.officialPaperPdfUrl!,
+                                `CBSE-Official-SQP-${doc.code}-2026-27.pdf`
+                              )
+                            }
+                            title="Download Official SQP PDF"
+                            className="shrink-0 w-8 sm:w-9 justify-center min-h-[36px] border-l border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      {doc.officialMsPdfUrl && (
+                        <div className="flex w-full lg:w-auto rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openModalPdf(
+                                doc.officialMsPdfUrl!,
+                                `${doc.subjectLabel} — Official Marking Scheme (2026–27)`,
+                                `CBSE-Official-MS-${doc.code}-2026-27.pdf`
+                              )
+                            }
+                            className="flex-1 min-w-0 justify-center min-h-[36px] px-2 sm:px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0 text-emerald-600" /> Official MS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSafeDownload(
+                                doc.officialMsPdfUrl!,
+                                `CBSE-Official-MS-${doc.code}-2026-27.pdf`
+                              )
+                            }
+                            title="Download Official MS PDF"
+                            className="shrink-0 w-8 sm:w-9 justify-center min-h-[36px] border-l border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {doc.officialMsPdfUrl && (
-                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openModalPdf(
-                            doc.officialMsPdfUrl!,
-                            `${doc.subjectLabel} — Official Marking Scheme (2026–27)`,
-                            `CBSE-Official-MS-${doc.code}-2026-27.pdf`
-                          )
-                        }
-                        className="min-h-[36px] px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-emerald-600" /> Official MS
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleSafeDownload(
-                            doc.officialMsPdfUrl!,
-                            `CBSE-Official-MS-${doc.code}-2026-27.pdf`
-                          )
-                        }
-                        title="Download Official MS PDF"
-                        className="min-h-[36px] px-2.5 py-1.5 border-l border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-
-                  {doc.aiBenchmarkPdfUrl && (
-                    <div className="inline-flex rounded-lg border border-blue-200 dark:border-blue-900 overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openModalPdf(
-                            doc.aiBenchmarkPdfUrl!,
-                            `${doc.subjectLabel} — AI Competency Set 02 Practice Paper`,
-                            `BoardMate-Set02-Practice-${doc.code}-2026-27.pdf`
-                          )
-                        }
-                        className="min-h-[36px] px-2.5 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-[#2563EB] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" /> AI Set 02
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleSafeDownload(
-                            doc.aiBenchmarkPdfUrl!,
-                            `BoardMate-Set02-Practice-${doc.code}-2026-27.pdf`
-                          )
-                        }
-                        title="Download AI Set 02 Practice PDF"
-                        className="min-h-[36px] px-2.5 py-1.5 border-l border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-[#2563EB] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 inline-flex items-center"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
+                  {subjectBenches.length > 0 && (
+                    <div className="grid grid-cols-3 gap-1.5 sm:gap-2 lg:flex lg:items-center lg:gap-2">
+                      {subjectBenches.map((bench) => {
+                        const setNum = bench.setNumber ?? '02';
+                        return (
+                          <div key={bench.id} className="flex w-full lg:w-auto rounded-lg border border-blue-200 dark:border-blue-900 overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openModalPdf(
+                                  bench.pdfUrl,
+                                  `${doc.subjectLabel} — AI Competency ${bench.setTag} Practice Paper`,
+                                  `BoardMate-Set${setNum}-Practice-${doc.code}-2026-27.pdf`
+                                )
+                              }
+                              className="flex-1 min-w-0 justify-center min-h-[34px] sm:min-h-[36px] px-1 sm:px-2.5 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-[#2563EB] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Sparkles className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" /> {bench.setTag}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSafeDownload(
+                                  bench.pdfUrl,
+                                  `BoardMate-Set${setNum}-Practice-${doc.code}-2026-27.pdf`
+                                )
+                              }
+                              title={`Download ${bench.setTag} Practice PDF`}
+                              className="shrink-0 w-7 sm:w-8 justify-center min-h-[34px] sm:min-h-[36px] border-l border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/40 text-[#2563EB] dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 inline-flex items-center"
+                            >
+                              <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

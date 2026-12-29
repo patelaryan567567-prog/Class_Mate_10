@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, ClipboardCheck, Clock, Flag, Play, RotateCcw, Sparkles } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Flag,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
 import { NCERT_CHAPTERS } from '../data/ncertCurriculum';
 import { PYQ_BANK } from '../data/pyqsAndSqps';
 import { SUBJECT_CONFIGS, SUBJECT_MAP } from '../data/subjectsAndDatesheet';
+import { addStudyHistoryItem } from '../services/studyHistoryService';
 import { getSubjectTheme } from '../utils/subjectTheme';
 import { MathContent } from './MathContent';
 import type { MistakeCategory, MockAttempt, StudentProfile, SubjectId } from '../types/boardmate';
@@ -19,9 +31,18 @@ interface MockQuestion {
   markingPoints: string;
 }
 
+interface ReadyMockSet {
+  id: string;
+  title: string;
+  mode: 'full' | 'mcq-sprint';
+  generatedAtMs: number;
+  questions: MockQuestion[];
+}
+
 interface SavedMockDraft {
   subjectId: SubjectId;
   mode: 'full' | 'mcq-sprint';
+  mockSet?: ReadyMockSet;
   mcqResponses: Record<string, number>;
   subjResponses: Record<string, string>;
   flaggedIds: string[];
@@ -45,6 +66,44 @@ interface MockTestCentreViewProps {
 }
 
 const RESUME_KEY = 'boardmate10_mock_resume_v1';
+const READY_CACHE_KEY = 'boardmate10_ready_mocks_v1';
+const SEEN_MOCK_QS_KEY = 'boardmate10_mock_seen_qs_v1';
+
+function readReadyCache(): Record<string, ReadyMockSet> {
+  try {
+    const raw = localStorage.getItem(READY_CACHE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, ReadyMockSet>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeReadyCache(cache: Record<string, ReadyMockSet>) {
+  try {
+    localStorage.setItem(READY_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function readSeenMockQs(): Record<string, string[]> {
+  try {
+    const raw = localStorage.getItem(SEEN_MOCK_QS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function appendSeenMockQs(subjectId: string, qTexts: string[]) {
+  try {
+    const map = readSeenMockQs();
+    map[subjectId] = Array.from(new Set([...(map[subjectId] ?? []), ...qTexts])).slice(-50);
+    localStorage.setItem(SEEN_MOCK_QS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage error
+  }
+}
 
 export function MockTestCentreView({
   profile,
@@ -68,10 +127,22 @@ export function MockTestCentreView({
   const [evaluatingAi, setEvaluatingAi] = useState(false);
   const [lastResult, setLastResult] = useState<{ correct: number; wrong: number; unattempted: number; score: number; maxScore: number } | null>(null);
 
+  // Pre-generated fresh mock pool (one ready mock per subject+mode!)
+  const [readyCache, setReadyCache] = useState<Record<string, ReadyMockSet>>(() => readReadyCache());
+  const [bgGeneratingKey, setBgGeneratingKey] = useState<Record<string, boolean>>({});
+  const [bgErrorByKey, setBgErrorByKey] = useState<Record<string, string>>({});
+  const [activeMockSet, setActiveMockSet] = useState<ReadyMockSet | null>(null);
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
+
   const subjectCfg = SUBJECT_MAP[selectedSubject] ?? SUBJECT_CONFIGS[0];
   const subjectTheme = getSubjectTheme(selectedSubject);
+  const cacheKey = `${selectedSubject}::${testMode}`;
+  const readyMock = readyCache[cacheKey] ?? null;
+  const isBgGenerating = Boolean(bgGeneratingKey[cacheKey]);
+  const bgError = bgErrorByKey[cacheKey] ?? '';
 
-  const questions: MockQuestion[] = useMemo(() => {
+  // Static fallback deck (used only if AI hasn't finished yet & user wants instant start anyway)
+  const fallbackQuestions: MockQuestion[] = useMemo(() => {
     const chList = NCERT_CHAPTERS.filter((c) => c.subjectId === selectedSubject);
     const mcqDeck: MockQuestion[] = chList.flatMap((ch) =>
       ch.mcqs.map((m) => ({
@@ -114,7 +185,77 @@ export function MockTestCentreView({
     return [...mcqDeck, ...pyqDeck, ...subjFallbacks].map((q, idx) => ({ ...q, qNo: idx + 1 }));
   }, [selectedSubject, testMode]);
 
-  // Check for saved draft explicitly (do not silently overwrite state)
+  const questions: MockQuestion[] = mockStarted
+    ? activeMockSet?.questions ?? fallbackQuestions
+    : readyMock?.questions ?? fallbackQuestions;
+
+  // Background fresh mock generator (non-blocking, deduplicated per subject!)
+  const generateMockInBackground = useCallback(
+    async (subjId: SubjectId, mode: 'full' | 'mcq-sprint', extraExclude: string[] = [], silent = false) => {
+      const key = `${subjId}::${mode}`;
+      if (inFlightKeysRef.current.has(key)) return;
+      inFlightKeysRef.current.add(key);
+      setBgGeneratingKey((prev) => ({ ...prev, [key]: true }));
+      setBgErrorByKey((prev) => ({ ...prev, [key]: '' }));
+
+      const cfg = SUBJECT_MAP[subjId] ?? SUBJECT_CONFIGS[0];
+      const chapters = NCERT_CHAPTERS.filter((c) => c.subjectId === subjId).map((c) => c.title);
+      const seenMap = readSeenMockQs();
+      const exclude = Array.from(new Set([...(seenMap[subjId] ?? []), ...extraExclude])).slice(-30);
+
+      try {
+        const res = await fetch('/api/ai/mock-test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subjectName: cfg.name,
+            subjectCode: cfg.code,
+            mode,
+            chapters,
+            excludeQuestions: exclude,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.mockSet?.questions?.length) {
+          const msg = data.message || 'Could not pre-generate fresh mock test.';
+          setBgErrorByKey((prev) => ({ ...prev, [key]: msg }));
+          if (!silent) onToast(msg, 'error');
+          return;
+        }
+        const nextSet = data.mockSet as ReadyMockSet;
+        setReadyCache((prev) => {
+          const updated = { ...prev, [key]: nextSet };
+          writeReadyCache(updated);
+          return updated;
+        });
+        appendSeenMockQs(
+          subjId,
+          nextSet.questions.map((q) => q.question)
+        );
+        if (!silent) {
+          onToast(`Next fresh ${cfg.shortName} mock test is ready in background!`, 'info');
+        }
+      } catch {
+        setBgErrorByKey((prev) => ({
+          ...prev,
+          [key]: 'Network issue pre-generating next mock. You can still retry anytime.',
+        }));
+      } finally {
+        inFlightKeysRef.current.delete(key);
+        setBgGeneratingKey((prev) => ({ ...prev, [key]: false }));
+      }
+    },
+    [onToast]
+  );
+
+  // Automatically keep ONE fresh mock pre-generated for the selected subject + mode!
+  useEffect(() => {
+    if (!mockStarted && !readyMock && !inFlightKeysRef.current.has(cacheKey) && !bgError) {
+      void generateMockInBackground(selectedSubject, testMode, [], true);
+    }
+  }, [mockStarted, readyMock, cacheKey, selectedSubject, testMode, bgError, generateMockInBackground]);
+
+  // Check for saved draft explicitly
   useEffect(() => {
     try {
       const raw = localStorage.getItem(RESUME_KEY);
@@ -130,6 +271,38 @@ export function MockTestCentreView({
       setSavedDraft(null);
     }
   }, [mockStarted]);
+
+  const handleStartMock = () => {
+    const durationMins = testMode === 'mcq-sprint' ? 20 : subjectCfg.durationMinutes;
+    const pickedSet = readyMock;
+    setActiveMockSet(pickedSet);
+    setSecondsRemaining(durationMins * 60);
+    setMockStarted(true);
+    setSubmitted(false);
+    setLastResult(null);
+    setMcqResponses({});
+    setSubjResponses({});
+    setFlaggedIds([]);
+    setCurrentIdx(0);
+    setAiFeedback({});
+    setAiEvalNotice('');
+
+    // Clear the consumed mock from cache & IMMEDIATELY pre-generate a BRAND-NEW one in the background!
+    const consumedQs = (pickedSet?.questions ?? fallbackQuestions).map((q) => q.question);
+    if (pickedSet) {
+      setReadyCache((prev) => {
+        const updated = { ...prev };
+        delete updated[cacheKey];
+        writeReadyCache(updated);
+        return updated;
+      });
+    }
+    onToast(
+      `Started ${pickedSet ? pickedSet.title : `${subjectCfg.shortName} Mock`} — generating your NEXT mock in background!`,
+      'success'
+    );
+    void generateMockInBackground(selectedSubject, testMode, consumedQs, true);
+  };
 
   const handleSubmitMock = useCallback(async () => {
     if (submitted) return;
@@ -225,8 +398,9 @@ export function MockTestCentreView({
     const finalScore = Math.min(maxScore, Math.round(score + subjScoreTotal));
     setLastResult({ correct: correctCount, wrong: incorrectCount, unattempted: unattemptedCount, score: finalScore, maxScore });
 
+    const mockTitle = activeMockSet?.title || `${subjectCfg.shortName} ${testMode === 'mcq-sprint' ? 'MCQ Sprint' : 'Timed Mock'}`;
     onSaveAttempt({
-      title: `${subjectCfg.shortName} ${testMode === 'mcq-sprint' ? 'MCQ Sprint' : 'Timed Mock'}`,
+      title: mockTitle,
       subject: subjectCfg.shortName,
       score: finalScore,
       maxScore,
@@ -238,10 +412,22 @@ export function MockTestCentreView({
       weakChapters: Array.from(weakSet),
     });
 
-    onToast('Mock submitted! Wrong MCQs automatically logged in your Mistake Book.', 'success');
-  }, [submitted, questions, mcqResponses, subjResponses, subjectCfg, testMode, secondsRemaining, onAddMistake, onSaveAttempt, onToast]);
+    addStudyHistoryItem({
+      category: 'ncert-quiz',
+      subject: subjectCfg.shortName,
+      title: `Mock: ${mockTitle}`,
+      scoreLabel: `${finalScore}/${maxScore} (${accuracy}%)`,
+      scorePct: Math.round((finalScore / Math.max(1, maxScore)) * 100),
+      summary: `Correct: ${correctCount} · Incorrect: ${incorrectCount} · Unattempted: ${unattemptedCount}`,
+      detailText: questions
+        .slice(0, 12)
+        .map((q) => `**Q${q.qNo}.** ${q.question}\n- Marking Key: ${q.markingPoints}`)
+        .join('\n\n'),
+    });
 
-  // Ref keeps latest submit handler so timer expiry always records score & mistakes cleanly
+    onToast('Mock submitted! Wrong MCQs logged to Mistake Book & attempt saved to History.', 'success');
+  }, [submitted, questions, mcqResponses, subjResponses, subjectCfg, testMode, secondsRemaining, activeMockSet, onAddMistake, onSaveAttempt, onToast]);
+
   const submitRef = useRef(handleSubmitMock);
   useEffect(() => {
     submitRef.current = handleSubmitMock;
@@ -266,6 +452,7 @@ export function MockTestCentreView({
     const draft: SavedMockDraft = {
       subjectId: selectedSubject,
       mode: testMode,
+      mockSet: activeMockSet ?? undefined,
       mcqResponses,
       subjResponses,
       flaggedIds,
@@ -280,6 +467,7 @@ export function MockTestCentreView({
     if (!savedDraft) return;
     setSelectedSubject(savedDraft.subjectId);
     setTestMode(savedDraft.mode || 'full');
+    setActiveMockSet(savedDraft.mockSet ?? null);
     setMcqResponses(savedDraft.mcqResponses || {});
     setSubjResponses(savedDraft.subjResponses || {});
     setFlaggedIds(savedDraft.flaggedIds || []);
@@ -298,7 +486,7 @@ export function MockTestCentreView({
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
   };
 
-  const currentQ = questions[currentIdx];
+  const currentQ = questions[currentIdx] ?? questions[0];
   const answeredCount = questions.filter((q) =>
     q.type === 'MCQ' ? mcqResponses[q.id] !== undefined : Boolean((subjResponses[q.id] || '').trim())
   ).length;
@@ -313,7 +501,7 @@ export function MockTestCentreView({
             Mock Test Centre
           </h1>
           <p className="text-xs md:text-sm text-slate-600 dark:text-slate-300 mt-1">
-            Timed board exam simulator with question palette, auto-submit scoring, MCQ sprints &amp; mistake auto-logging.
+            Unique AI mock test pre-generated per subject — as soon as you start one, the next fresh mock builds silently in the background!
           </p>
         </div>
 
@@ -332,19 +520,10 @@ export function MockTestCentreView({
             </select>
             <button
               type="button"
-              onClick={() => {
-                setSecondsRemaining(durationMins * 60);
-                setMockStarted(true);
-                setSubmitted(false);
-                setLastResult(null);
-                setMcqResponses({});
-                setSubjResponses({});
-                setFlaggedIds([]);
-                setCurrentIdx(0);
-              }}
+              onClick={handleStartMock}
               className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0F2942] hover:bg-[#173B5E] dark:bg-[#2563EB] dark:hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
             >
-              <Play className="w-4 h-4" /> Start {durationMins}m {testMode === 'mcq-sprint' ? 'Sprint' : 'Mock'}
+              <Play className="w-4 h-4" /> Start {readyMock ? 'Fresh Mock' : `${durationMins}m Mock`}
             </button>
           </div>
         )}
@@ -389,9 +568,21 @@ export function MockTestCentreView({
             <div className={`h-1.5 ${subjectTheme.stripClass}`} />
             <div className="p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {subjectCfg.name} ({subjectCfg.code})
-                </h2>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    {subjectCfg.name} ({subjectCfg.code})
+                  </h2>
+                  {readyMock && (
+                    <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 mt-0.5">
+                      <Sparkles className="w-3 h-3" /> Fresh Set Ready: {readyMock.title}
+                    </div>
+                  )}
+                  {!readyMock && isBgGenerating && (
+                    <div className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 inline-flex items-center gap-1 mt-0.5">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Pre-generating a fresh unique mock in background...
+                    </div>
+                  )}
+                </div>
                 <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
                   <button
                     type="button"
@@ -409,6 +600,20 @@ export function MockTestCentreView({
                   </button>
                 </div>
               </div>
+
+              {bgError && (
+                <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span>{bgError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void generateMockInBackground(selectedSubject, testMode, [], false)}
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold text-[11px] inline-flex items-center gap-1 shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Retry
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="rounded-xl bg-slate-50 dark:bg-slate-800 p-3">
                   <div className="text-lg font-extrabold font-mono-num">{questions.length}</div>
@@ -425,9 +630,28 @@ export function MockTestCentreView({
                   <div className="text-xs text-slate-500">Marks</div>
                 </div>
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Objective MCQs are graded automatically and any wrong answers are saved directly to your Mistake Book. Timer expiry automatically submits and records your attempt.
-              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed flex-1 min-w-[220px]">
+                  Every time you start this test, another brand-new mock is generated silently in the background — no waiting between attempts!
+                </p>
+                <button
+                  type="button"
+                  disabled={isBgGenerating}
+                  onClick={() =>
+                    void generateMockInBackground(
+                      selectedSubject,
+                      testMode,
+                      (readyMock?.questions ?? []).map((q) => q.question),
+                      false
+                    )
+                  }
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {isBgGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  {isBgGenerating ? 'Generating...' : 'Swap Fresh Mock'}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -438,12 +662,12 @@ export function MockTestCentreView({
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {mockAttempts.slice(0, 6).map((m) => (
-                  <div key={m.id} className="py-2.5 flex items-center justify-between text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">{m.title}</div>
+                  <div key={m.id} className="py-2.5 flex items-center justify-between text-xs gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">{m.title}</div>
                       <div className="text-slate-500 font-mono-num">Accuracy {m.accuracy}%</div>
                     </div>
-                    <div className="font-extrabold font-mono-num text-[#2563EB] dark:text-blue-400">
+                    <div className="font-extrabold font-mono-num text-[#2563EB] dark:text-blue-400 shrink-0">
                       {m.score}/{m.maxScore}
                     </div>
                   </div>
@@ -618,9 +842,9 @@ export function MockTestCentreView({
                       setAiFeedback({});
                       setAiEvalNotice('');
                     }}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F2942] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0F2942] dark:bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" /> New Mock
+                    <RotateCcw className="w-3.5 h-3.5" /> {readyMock ? 'Open Next Ready Mock' : 'Back to Mock Lobby'}
                   </button>
                 )}
               </div>
@@ -643,6 +867,22 @@ export function MockTestCentreView({
                   {answeredCount}/{questions.length} done
                 </span>
               </div>
+
+              {/* Next Mock Background Status */}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 px-3 py-2 text-[11px]">
+                {isBgGenerating ? (
+                  <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300 font-semibold">
+                    <Loader2 className="w-3 h-3 animate-spin" /> Next fresh mock generating in background...
+                  </span>
+                ) : readyMock ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-semibold">
+                    <Sparkles className="w-3 h-3" /> Next fresh mock ready for instant start!
+                  </span>
+                ) : (
+                  <span className="text-slate-500">Background mock queue idle.</span>
+                )}
+              </div>
+
               <div className="grid grid-cols-5 gap-2 text-center text-[11px] font-mono-num pb-2 border-b border-slate-100 dark:border-slate-800">
                 <div className="col-span-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 py-1.5 text-emerald-700 dark:text-emerald-300 font-semibold">
                   {answeredCount} Ans

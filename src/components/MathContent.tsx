@@ -40,8 +40,15 @@ function formatLightMarkdown(raw: string): string {
   }
 
   svgPlaceholders.forEach((svg, idx) => {
-    text = text.replace(`__SVG_BLOCK_${idx}__`, `<div class="my-3 overflow-x-auto">${svg}</div>`);
+    text = text.replace(`__SVG_BLOCK_${idx}__`, `<div class="my-3 overflow-x-auto max-w-full">${svg}</div>`);
   });
+
+  // Wrap tables so wide CBSE tables scroll horizontally on mobile instead of overflowing viewport
+  if (text.includes('<table') && !text.includes('data-bm-table-wrap')) {
+    text = text
+      .replace(/<table\b/gi, '<div data-bm-table-wrap="1" class="my-3 w-full max-w-full overflow-x-auto"><table')
+      .replace(/<\/table>/gi, '</table></div>');
+  }
 
   return text;
 }
@@ -54,15 +61,18 @@ export function MathContent({ content, className = '' }: MathContentProps) {
     return DOMPurify.sanitize(formatted, {
       ADD_TAGS: [
         'svg', 'path', 'circle', 'rect', 'line', 'polygon', 'polyline',
-        'ellipse', 'text', 'tspan', 'g', 'defs', 'marker', 'linearGradient',
-        'stop', 'clipPath', 'title',
+        'ellipse', 'text', 'tspan', 'g', 'defs', 'marker', 'pattern',
+        'linearGradient', 'radialGradient', 'stop', 'clipPath', 'title',
       ],
       ADD_ATTR: [
-        'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-dasharray',
-        'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
-        'width', 'height', 'points', 'font-size', 'font-weight', 'text-anchor',
-        'dominant-baseline', 'letter-spacing', 'preserveAspectRatio',
-        'transform', 'marker-end', 'markerUnits', 'id', 'orient',
+        'viewBox', 'd', 'fill', 'fill-opacity', 'stroke', 'stroke-width',
+        'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity',
+        'opacity', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'dx', 'dy', 'cx', 'cy',
+        'r', 'rx', 'ry', 'width', 'height', 'points', 'font-size', 'font-weight',
+        'font-family', 'font-style', 'text-anchor', 'dominant-baseline',
+        'letter-spacing', 'preserveAspectRatio', 'transform', 'clip-path',
+        'marker-start', 'marker-mid', 'marker-end', 'markerUnits',
+        'patternUnits', 'patternTransform', 'id', 'orient',
         'markerWidth', 'markerHeight', 'refX', 'refY', 'offset',
         'stop-color', 'stop-opacity', 'colspan', 'rowspan', 'class',
       ],

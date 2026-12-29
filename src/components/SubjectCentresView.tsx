@@ -6,13 +6,18 @@ import {
   CheckCircle2,
   FileText,
   FlaskConical,
+  Loader2,
   Microscope,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Upload,
 } from 'lucide-react';
 import { NCERT_CHAPTERS } from '../data/ncertCurriculum';
+import { addStudyHistoryItem } from '../services/studyHistoryService';
 import { MathContent } from './MathContent';
+import { ScienceDiagramLab } from './ScienceDiagramLab';
+import { ChemistryEquationAndPhLab, PhysicsCircuitLab } from './ScienceExtraTools';
 import type { StudentProfile } from '../types/boardmate';
 
 interface SubjectCentresViewProps {
@@ -21,73 +26,44 @@ interface SubjectCentresViewProps {
   onToast: (title: string, tone?: 'success' | 'info' | 'warning' | 'error') => void;
 }
 
-interface ChemicalEquation {
+interface GrammarItem {
   id: string;
-  title: string;
-  parts: [string, string, string, string];
-  answer: [number, number, number, number];
+  q: string;
+  ans: string;
   hint: string;
-  // Atom count vectors per part (part0, part1, part2, part3)
-  atoms: Record<string, [number, number, number, number]>;
+  topic?: string;
+  isAiFresh?: boolean;
 }
 
-const CHEMICAL_EQUATIONS_DRILL: ChemicalEquation[] = [
-  {
-    id: 'eq1',
-    title: 'Steam on heated Iron',
-    parts: ['Fe', 'H₂O', 'Fe₃O₄', 'H₂'],
-    answer: [3, 4, 1, 4],
-    hint: 'Balance O first (4 in Fe₃O₄), then H, then Fe.',
-    atoms: { Fe: [1, 0, 3, 0], H: [0, 2, 0, 2], O: [0, 1, 4, 0] },
-  },
-  {
-    id: 'eq2',
-    title: 'Thermal Decomposition of Lead Nitrate',
-    parts: ['Pb(NO₃)₂', 'PbO', 'NO₂', 'O₂'],
-    answer: [2, 2, 4, 1],
-    hint: 'Brown fumes of NO₂ are evolved along with yellow PbO.',
-    atoms: { Pb: [1, 1, 0, 0], N: [2, 0, 1, 0], O: [6, 1, 2, 2] },
-  },
-  {
-    id: 'eq3',
-    title: 'Photosynthesis Reaction',
-    parts: ['CO₂', 'H₂O', 'C₆H₁₂O₆', 'O₂'],
-    answer: [6, 6, 1, 6],
-    hint: 'Net balanced reaction using 6 molecules of CO₂ and H₂O.',
-    atoms: { C: [1, 0, 6, 0], H: [0, 2, 12, 0], O: [2, 1, 6, 2] },
-  },
-  {
-    id: 'eq4',
-    title: 'Combustion of Methane',
-    parts: ['CH₄', 'O₂', 'CO₂', 'H₂O'],
-    answer: [1, 2, 1, 2],
-    hint: 'Balance H using 2 H₂O, then count total O atoms on the right.',
-    atoms: { C: [1, 0, 1, 0], H: [4, 0, 0, 2], O: [0, 2, 2, 1] },
-  },
-  {
-    id: 'eq5',
-    title: 'Zinc + Dilute Sulphuric Acid',
-    parts: ['Zn', 'H₂SO₄', 'ZnSO₄', 'H₂'],
-    answer: [1, 1, 1, 1],
-    hint: 'Single displacement reaction — check if already balanced!',
-    atoms: { Zn: [1, 0, 1, 0], H: [0, 2, 0, 2], S: [0, 1, 1, 0], O: [0, 4, 4, 0] },
-  },
-  {
-    id: 'eq6',
-    title: 'Calcium Hydroxide + Carbon Dioxide',
-    parts: ['Ca(OH)₂', 'CO₂', 'CaCO₃', 'H₂O'],
-    answer: [1, 1, 1, 1],
-    hint: 'Turns limewater milky due to insoluble white CaCO₃ precipitate.',
-    atoms: { Ca: [1, 0, 1, 0], C: [0, 1, 1, 0], H: [2, 0, 0, 2], O: [2, 2, 3, 1] },
-  },
-];
+interface FreshMcq {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+  isAiFresh?: boolean;
+}
 
-const BIOLOGY_DIAGRAM_PARTS = [
-  { id: 'bowman', label: 'Bowman’s Capsule', x: 74, y: 66, role: 'Cup-shaped structure enclosing glomerulus for ultrafiltration.' },
-  { id: 'glomerulus', label: 'Glomerulus', x: 96, y: 66, role: 'Tuft of blood capillaries filtering water, glucose, salts, and urea.' },
-  { id: 'tubule', label: 'Tubular Part (PCT/Loop/DCT)', x: 200, y: 128, role: 'Selective reabsorption of glucose, amino acids, and useful water.' },
-  { id: 'collecting', label: 'Collecting Duct', x: 300, y: 86, role: 'Collects final urine and channels it toward the ureter.' },
-];
+const GRAMMAR_SEEN_KEY = 'boardmate10_english_seen_grammar_v1';
+const WRITING_SEEN_KEY = 'boardmate10_english_seen_writing_v1';
+
+function readSeenList(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendSeenList(key: string, items: string[], max = 40) {
+  try {
+    const merged = Array.from(new Set([...readSeenList(key), ...items])).slice(-max);
+    localStorage.setItem(key, JSON.stringify(merged));
+  } catch {
+    // Ignore storage error
+  }
+}
 
 const ENGLISH_PROMPTS = [
   {
@@ -104,46 +80,62 @@ const ENGLISH_PROMPTS = [
   },
 ];
 
-const GRAMMAR_QUESTIONS = [
+const GRAMMAR_QUESTIONS: GrammarItem[] = [
   {
+    id: 'g-1',
     q: 'Neither of the two brothers ____ present at the ceremony yesterday. (was / were)',
     ans: 'was',
     hint: '"Neither" takes a singular verb.',
+    topic: 'Subject-Verb Concord',
   },
   {
+    id: 'g-2',
     q: 'He said to me, "Are you preparing for the boards?" → He asked me ____ preparing for the boards.',
     ans: 'if I was',
     hint: 'Reported yes/no question uses "if/whether" + statement word order.',
+    topic: 'Reported Speech',
   },
   {
+    id: 'g-3',
     q: 'You ____ wear a seatbelt while driving; it is mandatory by law. (must / might)',
     ans: 'must',
     hint: '"must" expresses legal obligation.',
+    topic: 'Modals',
   },
   {
+    id: 'g-4',
     q: 'Each of the participants ____ received a digital certificate. (has / have)',
     ans: 'has',
     hint: '"Each" is always singular.',
+    topic: 'Subject-Verb Concord',
   },
   {
+    id: 'g-5',
     q: 'Saira was disappointed because there was ____ food left for the guests. (little / few)',
     ans: 'little',
     hint: '"food" is uncountable, so use "little".',
+    topic: 'Determiners',
   },
   {
+    id: 'g-6',
     q: 'By the time the rescue team arrived, the hikers ____ a shelter. (had built / have built)',
     ans: 'had built',
     hint: 'Earlier past action takes past perfect tense.',
+    topic: 'Tenses',
   },
   {
+    id: 'g-7',
     q: 'Error correction — "The team of scientists were praised by the minister." Write the corrected verb.',
     ans: 'was',
     hint: 'Subject is singular collective noun "The team".',
+    topic: 'Error Correction',
   },
   {
+    id: 'g-8',
     q: 'The botanist ____ developed the drought-resistant millet spoke at assembly. (who / which)',
     ans: 'who',
     hint: 'Use relative pronoun "who" for people.',
+    topic: 'Relative Pronoun',
   },
 ];
 
@@ -162,15 +154,15 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
   const [mathSolution, setMathSolution] = useState('');
   const [mathError, setMathError] = useState('');
   const [mathLoading, setMathLoading] = useState(false);
+  const [mathQuizTopic, setMathQuizTopic] = useState('Quadratic Equations');
+  const [mathFreshMcqs, setMathFreshMcqs] = useState<FreshMcq[]>([]);
+  const [mathMcqChoices, setMathMcqChoices] = useState<Record<string, number>>({});
+  const [mathMcqChecked, setMathMcqChecked] = useState<Record<string, boolean>>({});
+  const [mathMcqLoading, setMathMcqLoading] = useState(false);
+  const [mathMcqError, setMathMcqError] = useState('');
 
   // Science Centre State
   const [scienceTab, setScienceTab] = useState<'physics' | 'chemistry' | 'biology'>('physics');
-  const [eqIdx, setEqIdx] = useState(0);
-  const [eqCoeffs, setEqCoeffs] = useState<[string, string, string, string]>(['1', '1', '1', '1']);
-  const [eqResult, setEqResult] = useState<'idle' | 'correct' | 'wrong'>('idle');
-  const [bioTargetIdx, setBioTargetIdx] = useState(0);
-  const [bioFeedback, setBioFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-  const [bioScore, setBioScore] = useState({ right: 0, tries: 0 });
   const [focalCm, setFocalCm] = useState(-20);
   const [objCm, setObjCm] = useState(-35);
 
@@ -178,6 +170,8 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
   const [engTab, setEngTab] = useState<'writing' | 'grammar' | 'literature'>('writing');
   const [writingType, setWritingType] = useState(ENGLISH_PROMPTS[0].type);
   const [writingPrompt, setWritingPrompt] = useState(ENGLISH_PROMPTS[0].text);
+  const [writingTip, setWritingTip] = useState('');
+  const [loadingNewPrompt, setLoadingNewPrompt] = useState(false);
   const [studentWriting, setStudentWriting] = useState('');
   const [writingEval, setWritingEval] = useState<{
     indicativeScore: number;
@@ -190,8 +184,19 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
   } | null>(null);
   const [writingError, setWritingError] = useState('');
   const [writingLoading, setWritingLoading] = useState(false);
-  const [grammarAnswers, setGrammarAnswers] = useState<Record<number, string>>({});
+
+  const [grammarList, setGrammarList] = useState<GrammarItem[]>(GRAMMAR_QUESTIONS);
+  const [grammarAnswers, setGrammarAnswers] = useState<Record<string, string>>({});
   const [grammarChecked, setGrammarChecked] = useState(false);
+  const [grammarLoading, setGrammarLoading] = useState(false);
+  const [grammarError, setGrammarError] = useState('');
+
+  const [litActiveId, setLitActiveId] = useState<string | null>(null);
+  const [litMcqsByCh, setLitMcqsByCh] = useState<Record<string, FreshMcq[]>>({});
+  const [litChoices, setLitChoices] = useState<Record<string, number>>({});
+  const [litChecked, setLitChecked] = useState<Record<string, boolean>>({});
+  const [litLoadingId, setLitLoadingId] = useState<string | null>(null);
+  const [litError, setLitError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -286,12 +291,90 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
         return;
       }
       setMathSolution(data.solution);
+      addStudyHistoryItem({
+        category: 'maths-solver',
+        subject: `Maths (${mathTrackView === 'basic' ? 'Basic' : 'Std'})`,
+        title: mathProblem.trim() ? mathProblem.trim().slice(0, 72) : 'Uploaded Maths Problem Photo',
+        summary: 'Step-wise board format solution generated & saved for revision.',
+        detailText: mathProblem.trim() || '(Solved from uploaded photo)',
+        extraText: data.solution,
+      });
+      onToast('Solved & saved to Study History!', 'success');
     } catch {
       const netMsg = 'Network error contacting AI Math Solver. Please retry.';
       setMathError(netMsg);
       onToast(netMsg, 'error');
     } finally {
       setMathLoading(false);
+    }
+  };
+
+  const handleLoadFreshMathMcqs = async (replace = false) => {
+    setMathMcqError('');
+    setMathMcqLoading(true);
+    try {
+      const res = await fetch('/api/ai/chapter-mcqs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject: `CBSE Class 10 Mathematics (${mathTrackView === 'basic' ? 'Basic 241' : 'Standard 041'})`,
+          chapterTitle: mathQuizTopic,
+          keyTopics: `Board exam competency MCQs and numericals from ${mathQuizTopic}`,
+          count: 5,
+          excludeQuestions: mathFreshMcqs.map((m) => m.question),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.message || 'Could not generate fresh Maths questions.';
+        setMathMcqError(msg);
+        onToast(msg, 'error');
+        return;
+      }
+      const incoming = (data.mcqs ?? []) as FreshMcq[];
+      setMathFreshMcqs((prev) => (replace ? incoming : [...prev, ...incoming]));
+      if (replace) {
+        setMathMcqChoices({});
+        setMathMcqChecked({});
+      }
+      onToast(`Loaded ${incoming.length} fresh ${mathQuizTopic} questions!`, 'success');
+    } catch {
+      setMathMcqError('Network error generating fresh Maths questions.');
+    } finally {
+      setMathMcqLoading(false);
+    }
+  };
+
+  const handleGenerateNewWritingPrompt = async () => {
+    setLoadingNewPrompt(true);
+    setWritingError('');
+    try {
+      const exclude = [...readSeenList(WRITING_SEEN_KEY), writingPrompt];
+      const res = await fetch('/api/ai/english-fresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'writing-prompt',
+          taskType: writingType,
+          excludeItems: exclude,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.prompt?.text) {
+        const msg = data.message || 'Could not generate a fresh writing prompt.';
+        setWritingError(msg);
+        onToast(msg, 'error');
+        return;
+      }
+      setWritingPrompt(data.prompt.text);
+      setWritingTip(data.prompt.tips || '');
+      setWritingEval(null);
+      appendSeenList(WRITING_SEEN_KEY, [data.prompt.text]);
+      onToast('Fresh writing prompt ready!', 'success');
+    } catch {
+      setWritingError('Network error generating writing prompt.');
+    } finally {
+      setLoadingNewPrompt(false);
     }
   };
 
@@ -320,13 +403,99 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
         return;
       }
       setWritingEval(data);
-      onToast('Writing feedback ready!', 'success');
+      const pct = Math.round((Number(data.indicativeScore || 0) / Math.max(1, Number(data.maxScore || 5))) * 100);
+      addStudyHistoryItem({
+        category: 'writing',
+        subject: 'English (184)',
+        title: `${writingType}`,
+        scoreLabel: `${data.indicativeScore}/${data.maxScore}`,
+        scorePct: pct,
+        summary: writingPrompt.slice(0, 120) + (writingPrompt.length > 120 ? '...' : ''),
+        detailText: `**Prompt:** ${writingPrompt}\n\n**Your Draft:**\n${studentWriting}`,
+        extraText: `**Word Limit:** ${data.wordCountAssessment}\n\n**Format:** ${data.formatFeedback}\n\n**Content:** ${data.contentFeedback}\n\n**Grammar & Expression:** ${data.grammarAndExpression}\n\n**Model Polished Draft:**\n${data.improvedVersion}`,
+      });
+      onToast('Feedback ready & draft saved to Study History!', 'success');
     } catch {
       const netMsg = 'Network error evaluating writing. Please retry.';
       setWritingError(netMsg);
       onToast(netMsg, 'error');
     } finally {
       setWritingLoading(false);
+    }
+  };
+
+  const handleFetchFreshGrammar = async (replace: boolean) => {
+    setGrammarError('');
+    setGrammarLoading(true);
+    try {
+      const exclude = Array.from(
+        new Set([...readSeenList(GRAMMAR_SEEN_KEY), ...grammarList.map((g) => g.q)])
+      );
+      const res = await fetch('/api/ai/english-fresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'grammar',
+          count: replace ? 8 : 5,
+          excludeItems: exclude,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.questions)) {
+        const msg = data.message || 'Could not generate new grammar questions.';
+        setGrammarError(msg);
+        onToast(msg, 'error');
+        return;
+      }
+      const incoming = data.questions as GrammarItem[];
+      setGrammarList((prev) => (replace ? incoming : [...prev, ...incoming]));
+      if (replace) {
+        setGrammarAnswers({});
+      }
+      setGrammarChecked(false);
+      appendSeenList(GRAMMAR_SEEN_KEY, incoming.map((g) => g.q), 60);
+      onToast(`Loaded ${incoming.length} brand-new grammar questions!`, 'success');
+    } catch {
+      setGrammarError('Network error generating fresh grammar questions.');
+    } finally {
+      setGrammarLoading(false);
+    }
+  };
+
+  const handleLoadLitMcqs = async (chId: string, chTitle: string, chNotes: string, replace = false) => {
+    setLitError('');
+    setLitActiveId(chId);
+    setLitLoadingId(chId);
+    try {
+      const existing = litMcqsByCh[chId] ?? [];
+      const res = await fetch('/api/ai/chapter-mcqs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject: 'CBSE Class 10 English Literature (184)',
+          chapterTitle: chTitle,
+          keyTopics: chNotes.slice(0, 600),
+          count: 5,
+          excludeQuestions: existing.map((m) => m.question),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.message || 'Could not load chapter questions.';
+        setLitError(msg);
+        onToast(msg, 'error');
+        return;
+      }
+      const incoming = (data.mcqs ?? []) as FreshMcq[];
+      setLitMcqsByCh((prev) => ({
+        ...prev,
+        [chId]: replace ? incoming : [...(prev[chId] ?? []), ...incoming],
+      }));
+      onToast(`Loaded ${incoming.length} fresh questions for ${chTitle}!`, 'success');
+    } catch {
+      setLitError('Network error loading Literature questions.');
+    } finally {
+      setLitLoadingId(null);
     }
   };
 
@@ -590,6 +759,115 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
           </div>
         </div>
 
+        {/* Fresh Maths Practice Quiz Card */}
+        <div className="rounded-2xl border border-blue-200/80 dark:border-blue-900/50 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                Fresh Chapter Practice Quiz (Never Repeats)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pick any chapter and generate fresh competency MCQs with step-wise solutions.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={mathQuizTopic}
+                onChange={(e) => setMathQuizTopic(e.target.value)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+              >
+                {mathChapters.map((c) => (
+                  <option key={c.id} value={c.title}>{c.title}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={mathMcqLoading}
+                onClick={() => handleLoadFreshMathMcqs(mathFreshMcqs.length === 0)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                {mathMcqLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {mathFreshMcqs.length === 0 ? 'Generate 5 Questions' : 'Load More (+5 New)'}
+              </button>
+              {mathFreshMcqs.length > 0 && (
+                <button
+                  type="button"
+                  disabled={mathMcqLoading}
+                  onClick={() => handleLoadFreshMathMcqs(true)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> New Set
+                </button>
+              )}
+            </div>
+          </div>
+
+          {mathMcqError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-200">
+              {mathMcqError}
+            </div>
+          )}
+
+          {mathFreshMcqs.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {mathFreshMcqs.map((q, idx) => {
+                const done = Boolean(mathMcqChecked[q.id]);
+                const picked = mathMcqChoices[q.id];
+                return (
+                  <div key={q.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3.5 space-y-2 text-xs">
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      Q{idx + 1}. <MathContent content={q.question} />
+                    </div>
+                    <div className="space-y-1.5">
+                      {q.options.map((opt, oi) => {
+                        let cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900';
+                        if (done) {
+                          if (oi === q.correctIndex) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 font-semibold';
+                          else if (picked === oi) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-950/40';
+                        }
+                        return (
+                          <button
+                            key={oi}
+                            type="button"
+                            onClick={() => {
+                              if (done) return;
+                              const nextC = { ...mathMcqChoices, [q.id]: oi };
+                              const nextD = { ...mathMcqChecked, [q.id]: true };
+                              setMathMcqChoices(nextC);
+                              setMathMcqChecked(nextD);
+                              if (mathFreshMcqs.every((mq) => nextD[mq.id])) {
+                                const right = mathFreshMcqs.filter((mq) => nextC[mq.id] === mq.correctIndex).length;
+                                addStudyHistoryItem({
+                                  category: 'maths-solver',
+                                  subject: `Maths (${mathTrackView})`,
+                                  title: `Fresh Quiz: ${mathQuizTopic}`,
+                                  scoreLabel: `${right}/${mathFreshMcqs.length}`,
+                                  scorePct: Math.round((right / mathFreshMcqs.length) * 100),
+                                  summary: `Completed AI-generated practice set on ${mathQuizTopic}.`,
+                                });
+                                onToast('Maths quiz score saved to Study History!', 'success');
+                              }
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg border ${cls}`}
+                          >
+                            <MathContent content={opt} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {done && (
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2">
+                        <MathContent content={q.explanation} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Formula Library */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {mathChapters.map((ch) => (
@@ -613,9 +891,6 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
 
   // ==================== SCIENCE CENTRE ====================
   if (centre === 'science-centre') {
-    const activeEq = CHEMICAL_EQUATIONS_DRILL[eqIdx];
-    const activeBioPart = BIOLOGY_DIAGRAM_PARTS[bioTargetIdx];
-
     // Ray diagram SVG coordinates (Pole P at x=210, axis y=100, scale: 1cm = 2px)
     const px = 210;
     const py = 100;
@@ -628,14 +903,6 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
     const imgX = mirrorImageDist !== null ? Math.max(20, Math.min(340, px + mirrorImageDist * s)) : null;
     const imgH = mag !== null ? Math.max(-55, Math.min(55, mag * objH)) : null;
 
-    // Live atom balance counts for active chemical equation
-    const atomRows = Object.entries(activeEq.atoms).map(([el, mults]) => {
-      const n = eqCoeffs.map((c) => Math.max(0, Number(c) || 0));
-      const lhs = n[0] * mults[0] + n[1] * mults[1];
-      const rhs = n[2] * mults[2] + n[3] * mults[3];
-      return { el, lhs, rhs, balanced: lhs > 0 && lhs === rhs };
-    });
-
     return (
       <div className="space-y-6 animate-panel-in">
         <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/60 bg-gradient-to-r from-emerald-600/10 via-teal-600/10 to-transparent dark:from-emerald-950/50 dark:via-teal-950/35 p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
@@ -645,7 +912,7 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
               Science Preparation Centre (086)
             </h1>
             <p className="text-xs md:text-sm text-slate-600 dark:text-slate-300 mt-1">
-              Live ray diagram optics lab, 6-equation chemical balancer with atom tracker, and Biology nephron quiz.
+              13 accurate NCERT diagrams with Tap Quiz &amp; AI MCQs, Ray + Circuit Simulator, pH/Indicators, Reactivity Lab, and 10+ AI Equation Balancer.
             </p>
           </div>
           <div className="flex p-1 bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl overflow-x-auto no-scrollbar">
@@ -817,195 +1084,35 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
                 </div>
               ))}
             </div>
+
+            <div className="lg:col-span-12 space-y-6">
+              <PhysicsCircuitLab />
+              <ScienceDiagramLab discipline="physics" onToast={onToast} />
+            </div>
           </div>
         )}
 
         {scienceTab === 'chemistry' && (
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Chemical Equation Balancer ({eqIdx + 1}/{CHEMICAL_EQUATIONS_DRILL.length})
-                </h2>
-                <p className="text-xs text-slate-500">{activeEq.title}</p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEqIdx((i) => (i + 1) % CHEMICAL_EQUATIONS_DRILL.length);
-                    setEqCoeffs(['1', '1', '1', '1']);
-                    setEqResult('idle');
-                  }}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  Next Equation
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-2 text-base font-semibold bg-emerald-50/50 dark:bg-slate-800/70 p-4 rounded-xl border border-emerald-200/70 dark:border-slate-700">
-              {[0, 1].map((idx) => (
-                <span key={idx} className="inline-flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={eqCoeffs[idx]}
-                    onChange={(e) => {
-                      const next = [...eqCoeffs] as [string, string, string, string];
-                      next[idx] = e.target.value;
-                      setEqCoeffs(next);
-                      setEqResult('idle');
-                    }}
-                    className="w-12 min-h-[38px] px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center font-mono-num text-sm"
-                  />
-                  <span>{activeEq.parts[idx]}</span>
-                  {idx === 0 && <span className="mx-1 text-slate-400">+</span>}
-                </span>
-              ))}
-              <span className="mx-2 text-emerald-600 font-bold">→</span>
-              {[2, 3].map((idx) => (
-                <span key={idx} className="inline-flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={eqCoeffs[idx]}
-                    onChange={(e) => {
-                      const next = [...eqCoeffs] as [string, string, string, string];
-                      next[idx] = e.target.value;
-                      setEqCoeffs(next);
-                      setEqResult('idle');
-                    }}
-                    className="w-12 min-h-[38px] px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center font-mono-num text-sm"
-                  />
-                  <span>{activeEq.parts[idx]}</span>
-                  {idx === 2 && <span className="mx-1 text-slate-400">+</span>}
-                </span>
-              ))}
-            </div>
-
-            {/* Live Atom Balance Table */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {atomRows.map((row) => (
-                <div
-                  key={row.el}
-                  className={`rounded-xl border p-2.5 text-center text-xs ${
-                    row.balanced
-                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40'
-                      : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30'
-                  }`}
-                >
-                  <div className="font-bold text-slate-900 dark:text-white">{row.el}</div>
-                  <div className="font-mono-num text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                    LHS {row.lhs} : RHS {row.rhs}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  const nums = eqCoeffs.map(Number);
-                  const ok = nums.every((n, i) => n === activeEq.answer[i]);
-                  setEqResult(ok ? 'correct' : 'wrong');
-                }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Check Balance
-              </button>
-              {eqResult === 'correct' && (
-                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  Balanced! Conservation of mass satisfied.
-                </span>
-              )}
-              {eqResult === 'wrong' && (
-                <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-                  Not balanced yet. Hint: {activeEq.hint}
-                </span>
-              )}
-            </div>
+          <div className="space-y-6">
+            <ScienceDiagramLab discipline="chemistry" onToast={onToast} />
+            <ChemistryEquationAndPhLab onToast={onToast} />
           </div>
         )}
 
         {scienceTab === 'biology' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    Interactive Nephron Diagram Lab
-                  </h2>
-                  <p className="text-xs font-mono-num text-slate-500">
-                    Score: {bioScore.right}/{bioScore.tries}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBioTargetIdx((i) => (i + 1) % BIOLOGY_DIAGRAM_PARTS.length);
-                    setBioFeedback(null);
-                  }}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                >
-                  Next Target
-                </button>
-              </div>
-              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 text-xs font-medium text-emerald-900 dark:text-emerald-200">
-                Tap the diagram node for: <strong>{activeBioPart.label}</strong>
-              </div>
+          <div className="space-y-6">
+            <ScienceDiagramLab discipline="biology" onToast={onToast} />
 
-              <svg viewBox="0 0 360 185" className="w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-                {/* Tubule path */}
-                <path d="M90,42 C52,42 52,92 90,92 L155,92 L175,150 L225,150 L240,86 L300,86 L300,162" fill="none" stroke="#2563EB" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
-                {/* Glomerulus capillary tuft */}
-                <circle cx="96" cy="66" r="15" fill="#f43f5e" fillOpacity="0.32" stroke="#e11d48" strokeWidth="2" />
-                <text x="198" y="170" fontSize="9" fill="#64748b" textAnchor="middle">Loop of Henle (Tubular Reabsorption)</text>
-                {BIOLOGY_DIAGRAM_PARTS.map((p) => (
-                  <g
-                    key={p.id}
-                    className="cursor-pointer"
-                    onClick={() => {
-                      const ok = p.id === activeBioPart.id;
-                      setBioScore((s) => ({ right: s.right + (ok ? 1 : 0), tries: s.tries + 1 }));
-                      setBioFeedback({
-                        ok,
-                        text: ok
-                          ? `Correct! ${p.label}: ${p.role}`
-                          : `That node is ${p.label}. Try locating ${activeBioPart.label}.`,
-                      });
-                    }}
-                  >
-                    <circle cx={p.x} cy={p.y} r="10" fill="#0F2942" stroke="#38BDF8" strokeWidth="2.2" />
-                    <circle cx={p.x} cy={p.y} r="3" fill="#38BDF8" />
-                  </g>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Biology High-Yield Board Notes</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {NCERT_CHAPTERS.filter((c) => c.subDiscipline === 'Biology').map((ch) => (
+                  <div key={ch.id} className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/30 p-3 text-xs">
+                    <div className="font-bold text-emerald-700 dark:text-emerald-400">{ch.number}: {ch.title}</div>
+                    <p className="text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">{ch.quickRevisionBullets[0]}</p>
+                  </div>
                 ))}
-              </svg>
-              {bioFeedback && (
-                <div
-                  className={`rounded-xl px-4 py-2.5 text-xs font-medium flex items-start gap-2 ${
-                    bioFeedback.ok
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800'
-                      : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
-                  }`}
-                >
-                  {bioFeedback.ok ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />}
-                  <span>{bioFeedback.text}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Biology High-Yield Notes</h3>
-              {NCERT_CHAPTERS.filter((c) => c.subDiscipline === 'Biology').map((ch) => (
-                <div key={ch.id} className="text-xs border-b border-slate-100 dark:border-slate-800 pb-2.5 last:border-none">
-                  <div className="font-bold text-emerald-700 dark:text-emerald-400">{ch.number}: {ch.title}</div>
-                  <p className="text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">{ch.quickRevisionBullets[0]}</p>
-                </div>
-              ))}
+              </div>
             </div>
           </div>
         )}
@@ -1022,8 +1129,8 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
       : wordCount > 125
         ? 'bg-rose-500'
         : 'bg-indigo-500';
-  const grammarScore = GRAMMAR_QUESTIONS.reduce((sum, g, i) => {
-    const val = (grammarAnswers[i] || '').trim().toLowerCase();
+  const grammarScore = grammarList.reduce((sum, g) => {
+    const val = (grammarAnswers[g.id] || '').trim().toLowerCase();
     return sum + (val === g.ans.toLowerCase() ? 1 : 0);
   }, 0);
 
@@ -1036,14 +1143,14 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
             English Preparation Centre (184)
           </h1>
           <p className="text-xs md:text-sm text-slate-600 dark:text-slate-300 mt-1">
-            AI Letter &amp; Analytical Paragraph evaluator with word-limit gauge, 8-question Grammar drill, and Literature notes.
+            Generate endless fresh Writing Prompts, Grammar Sets, and Literature MCQs — all drafts &amp; scores auto-save to Study History.
           </p>
         </div>
 
         <div className="flex p-1 bg-white/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl overflow-x-auto no-scrollbar">
           {[
             { id: 'writing', label: 'Writing Studio' },
-            { id: 'grammar', label: 'Grammar (8)' },
+            { id: 'grammar', label: `Grammar (${grammarList.length})` },
             { id: 'literature', label: 'Literature' },
           ].map((t) => (
             <button
@@ -1076,32 +1183,49 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
               <div className={`h-full transition-all ${wordStatusClass}`} style={{ width: `${wordPct}%` }} />
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {ENGLISH_PROMPTS.map((preset) => (
-                <button
-                  key={preset.type}
-                  type="button"
-                  onClick={() => {
-                    setWritingType(preset.type);
-                    setWritingPrompt(preset.text);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                    writingType === preset.type
-                      ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-400 text-indigo-700 dark:text-indigo-300'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {preset.type.split(' ')[0]} {preset.type.split(' ')[2] || preset.type.split(' ')[1]}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {ENGLISH_PROMPTS.map((preset) => (
+                  <button
+                    key={preset.type}
+                    type="button"
+                    onClick={() => {
+                      setWritingType(preset.type);
+                      setWritingPrompt(preset.text);
+                      setWritingTip('');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                      writingType === preset.type
+                        ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-400 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {preset.type.split(' ')[0]} {preset.type.split(' ')[2] || preset.type.split(' ')[1]}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={loadingNewPrompt}
+                onClick={handleGenerateNewWritingPrompt}
+                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold inline-flex items-center gap-1"
+              >
+                {loadingNewPrompt ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                New Prompt
+              </button>
             </div>
 
             <textarea
-              rows={2}
+              rows={3}
               value={writingPrompt}
               onChange={(e) => setWritingPrompt(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
             />
+            {writingTip && (
+              <div className="text-[11px] text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/30 rounded-lg px-3 py-1.5">
+                <strong>Tip:</strong> {writingTip}
+              </div>
+            )}
 
             <textarea
               rows={8}
@@ -1183,26 +1307,69 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
       {engTab === 'grammar' && (
         <div className="max-w-3xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Grammar Mastery Drill (8 Board Questions)
-            </h2>
-            {grammarChecked && (
-              <span className="text-sm font-extrabold font-mono-num text-indigo-700 dark:text-indigo-400">
-                Score: {grammarScore}/{GRAMMAR_QUESTIONS.length}
-              </span>
-            )}
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Grammar Mastery Drill ({grammarList.length} Questions)
+              </h2>
+              <p className="text-xs text-slate-500">Fresh AI sets never repeat previously seen sentences.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {grammarChecked && (
+                <span className="text-sm font-extrabold font-mono-num text-indigo-700 dark:text-indigo-400 mr-1">
+                  {grammarScore}/{grammarList.length}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={grammarLoading}
+                onClick={() => handleFetchFreshGrammar(false)}
+                className="min-h-[34px] px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1"
+              >
+                {grammarLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                Load More (+5)
+              </button>
+              <button
+                type="button"
+                disabled={grammarLoading}
+                onClick={() => handleFetchFreshGrammar(true)}
+                className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> New Set (8)
+              </button>
+            </div>
           </div>
-          {GRAMMAR_QUESTIONS.map((g, i) => {
-            const val = (grammarAnswers[i] || '').trim().toLowerCase();
+
+          {grammarError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/40 p-2.5 text-xs text-rose-700 dark:text-rose-200">
+              {grammarError}
+            </div>
+          )}
+
+          {grammarList.map((g, i) => {
+            const val = (grammarAnswers[g.id] || '').trim().toLowerCase();
             const isCorrect = val === g.ans.toLowerCase();
             return (
-              <div key={i} className="space-y-1.5 text-sm border-b border-slate-100 dark:border-slate-800 pb-3.5 last:border-none">
-                <p className="font-medium text-slate-800 dark:text-slate-200">{i + 1}. {g.q}</p>
+              <div key={g.id} className="space-y-1.5 text-sm border-b border-slate-100 dark:border-slate-800 pb-3.5 last:border-none">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <p className="font-medium text-slate-800 dark:text-slate-200 flex-1">{i + 1}. {g.q}</p>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {g.topic && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                        {g.topic}
+                      </span>
+                    )}
+                    {g.isAiFresh && (
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                        Fresh
+                      </span>
+                    )}
+                  </div>
+                </div>
                 <input
                   type="text"
-                  value={grammarAnswers[i] || ''}
+                  value={grammarAnswers[g.id] || ''}
                   onChange={(e) => {
-                    setGrammarAnswers((p) => ({ ...p, [i]: e.target.value }));
+                    setGrammarAnswers((p) => ({ ...p, [g.id]: e.target.value }));
                     setGrammarChecked(false);
                   }}
                   placeholder="Type your answer..."
@@ -1220,10 +1387,28 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => setGrammarChecked(true)}
+              onClick={() => {
+                setGrammarChecked(true);
+                const pct = Math.round((grammarScore / Math.max(1, grammarList.length)) * 100);
+                addStudyHistoryItem({
+                  category: 'grammar',
+                  subject: 'English (184)',
+                  title: `Grammar Drill (${grammarList.length} Qs)`,
+                  scoreLabel: `${grammarScore}/${grammarList.length} (${pct}%)`,
+                  scorePct: pct,
+                  summary: `Checked ${grammarList.length} grammar items (tenses, modals, concord, reported speech).`,
+                  detailText: grammarList
+                    .map(
+                      (g, i) =>
+                        `${i + 1}. ${g.q}\n- Your answer: **${grammarAnswers[g.id] || '(blank)'}** | Correct: **${g.ans}**`
+                    )
+                    .join('\n\n'),
+                });
+                onToast(`Grammar score (${grammarScore}/${grammarList.length}) saved to History!`, 'success');
+              }}
               className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
             >
-              Check All Answers
+              Check &amp; Save Score
             </button>
             {grammarChecked && (
               <button
@@ -1234,7 +1419,7 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
                 }}
                 className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold"
               >
-                Reset Drill
+                Reset Inputs
               </button>
             )}
           </div>
@@ -1242,17 +1427,104 @@ export function SubjectCentresView({ centre, profile, onToast }: SubjectCentresV
       )}
 
       {engTab === 'literature' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {NCERT_CHAPTERS.filter((c) => c.subjectId === 'english').map((ch) => (
-            <div key={ch.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-              <div className="h-1 bg-indigo-600" />
-              <div className="p-4 space-y-2">
-                <div className="text-xs text-slate-500 font-mono-num">{ch.number} · {ch.weightage}</div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">{ch.title}</h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{ch.detailedNotes}</p>
-              </div>
+        <div className="space-y-4">
+          {litError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-700 dark:text-rose-200">
+              {litError}
             </div>
-          ))}
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {NCERT_CHAPTERS.filter((c) => c.subjectId === 'english').map((ch) => {
+              const chMcqs = litMcqsByCh[ch.id] ?? [];
+              const isOpen = litActiveId === ch.id;
+              const isLoading = litLoadingId === ch.id;
+              return (
+                <div key={ch.id} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col">
+                  <div className="h-1 bg-indigo-600" />
+                  <div className="p-4 space-y-2.5 flex-1 flex flex-col">
+                    <div className="text-xs text-slate-500 font-mono-num">{ch.number} · {ch.weightage}</div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{ch.title}</h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed flex-1">{ch.detailedNotes}</p>
+
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => handleLoadLitMcqs(ch.id, ch.title, ch.detailedNotes, chMcqs.length === 0)}
+                        className="min-h-[34px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1.5"
+                      >
+                        {isLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                        {chMcqs.length === 0 ? 'Practice New MCQs (5)' : 'Load More (+5 New)'}
+                      </button>
+                      {chMcqs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setLitActiveId(isOpen ? null : ch.id)}
+                          className="min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold"
+                        >
+                          {isOpen ? 'Hide Quiz' : `Show Quiz (${chMcqs.length})`}
+                        </button>
+                      )}
+                    </div>
+
+                    {isOpen && chMcqs.length > 0 && (
+                      <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        {chMcqs.map((q, qi) => {
+                          const done = Boolean(litChecked[q.id]);
+                          const picked = litChoices[q.id];
+                          return (
+                            <div key={q.id} className="rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
+                              <div className="font-semibold text-slate-900 dark:text-white">Q{qi + 1}. {q.question}</div>
+                              <div className="space-y-1">
+                                {q.options.map((opt, oi) => {
+                                  let cls = 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900';
+                                  if (done) {
+                                    if (oi === q.correctIndex) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 font-semibold';
+                                    else if (picked === oi) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-950/40';
+                                  }
+                                  return (
+                                    <button
+                                      key={oi}
+                                      type="button"
+                                      onClick={() => {
+                                        if (done) return;
+                                        const nextC = { ...litChoices, [q.id]: oi };
+                                        const nextD = { ...litChecked, [q.id]: true };
+                                        setLitChoices(nextC);
+                                        setLitChecked(nextD);
+                                        if (chMcqs.every((m) => nextD[m.id])) {
+                                          const right = chMcqs.filter((m) => nextC[m.id] === m.correctIndex).length;
+                                          addStudyHistoryItem({
+                                            category: 'literature',
+                                            subject: 'English Literature',
+                                            title: ch.title,
+                                            scoreLabel: `${right}/${chMcqs.length}`,
+                                            scorePct: Math.round((right / chMcqs.length) * 100),
+                                            summary: `Completed ${chMcqs.length} fresh Literature MCQs.`,
+                                          });
+                                          onToast(`${ch.title} score saved to History!`, 'success');
+                                        }
+                                      }}
+                                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border ${cls}`}
+                                    >
+                                      {opt}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {done && (
+                                <p className="text-[11px] text-slate-600 dark:text-slate-300 pt-1">{q.explanation}</p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

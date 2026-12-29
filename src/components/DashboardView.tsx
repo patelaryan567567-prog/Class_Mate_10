@@ -278,17 +278,17 @@ export function DashboardView({
           </div>
 
           {/* Countdown + Mastery Ring */}
-          <div className="lg:col-span-5 bg-slate-950/45 border border-white/15 rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-blue-200 font-semibold">
-                <CalendarClock className="w-4 h-4 text-blue-400" />
+          <div className="lg:col-span-5 min-w-0 bg-slate-950/45 border border-white/15 rounded-2xl p-4 sm:p-5 space-y-4 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2 text-xs text-blue-200 font-semibold shrink-0">
+                <CalendarClock className="w-4 h-4 text-blue-400 shrink-0" />
                 <span>Exam Countdown</span>
               </div>
               <select
                 aria-label="Select countdown subject"
                 value={activeExam.id}
                 onChange={(e) => onUpdateProfile({ selectedExamId: e.target.value as SubjectId })}
-                className="text-xs bg-slate-900 text-white border border-white/20 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2563EB] max-w-[180px]"
+                className="text-xs bg-slate-900 text-white border border-white/20 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2563EB] w-full sm:w-auto max-w-full sm:max-w-[200px] min-w-0 truncate"
               >
                 {profile.selectedSubjects.map((id) => (
                   <option key={id} value={id}>

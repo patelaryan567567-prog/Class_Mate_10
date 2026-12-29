@@ -6,17 +6,49 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  Loader2,
   MessageSquare,
   Plus,
   Printer,
+  RefreshCw,
   Search,
+  Sparkles,
   StickyNote,
 } from 'lucide-react';
 import { NCERT_CHAPTERS } from '../data/ncertCurriculum';
 import { SUBJECT_CONFIGS, SUBJECT_MAP } from '../data/subjectsAndDatesheet';
+import { addStudyHistoryItem } from '../services/studyHistoryService';
 import { getSubjectTheme } from '../utils/subjectTheme';
 import { MathContent } from './MathContent';
 import type { PersonalNote, StudentProfile, SubjectId } from '../types/boardmate';
+
+interface ChapterMcqItem {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+  isAiFresh?: boolean;
+}
+
+const NCERT_SEEN_KEY = 'boardmate10_ncert_seen_mcqs_v1';
+
+function readSeenNcert(): Record<string, string[]> {
+  try {
+    const raw = localStorage.getItem(NCERT_SEEN_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string[]>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSeenNcert(map: Record<string, string[]>) {
+  try {
+    localStorage.setItem(NCERT_SEEN_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage error
+  }
+}
 
 interface NcertLearningHubViewProps {
   profile: StudentProfile;
@@ -49,6 +81,10 @@ export function NcertLearningHubView({
   const [bookmarkFilter, setBookmarkFilter] = useState<'all' | 'bookmarked'>('all');
   const [mcqChoice, setMcqChoice] = useState<Record<string, number>>({});
   const [mcqChecked, setMcqChecked] = useState<Record<string, boolean>>({});
+  const [freshMcqsByCh, setFreshMcqsByCh] = useState<Record<string, ChapterMcqItem[]>>({});
+  const [replaceBaseByCh, setReplaceBaseByCh] = useState<Record<string, boolean>>({});
+  const [loadingFreshMcqs, setLoadingFreshMcqs] = useState(false);
+  const [freshMcqError, setFreshMcqError] = useState('');
 
   // Chapter quick note composer
   const [noteTitle, setNoteTitle] = useState('');
@@ -128,10 +164,72 @@ export function NcertLearningHubView({
     setNoteContent('');
   };
 
+  const activeRevisionMcqs: ChapterMcqItem[] = useMemo(() => {
+    if (!activeChapter) return [];
+    const fresh = freshMcqsByCh[activeChapter.id] ?? [];
+    if (replaceBaseByCh[activeChapter.id]) return fresh;
+    return [...activeChapter.mcqs, ...fresh];
+  }, [activeChapter, freshMcqsByCh, replaceBaseByCh]);
+
+  const handleLoadFreshChapterMcqs = async (replaceAll: boolean) => {
+    if (!activeChapter) return;
+    setFreshMcqError('');
+    setLoadingFreshMcqs(true);
+    const seenMap = readSeenNcert();
+    const exclude = Array.from(
+      new Set([
+        ...(seenMap[activeChapter.id] ?? []),
+        ...activeRevisionMcqs.map((m) => m.question),
+      ])
+    ).slice(-28);
+
+    try {
+      const res = await fetch('/api/ai/chapter-mcqs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subject: subjectCfg.name,
+          chapterTitle: `${activeChapter.number}: ${activeChapter.title}`,
+          keyTopics: activeChapter.quickRevisionBullets.slice(0, 5).join(' | '),
+          count: 5,
+          excludeQuestions: exclude,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFreshMcqError(data.message || 'Could not generate new revision questions.');
+        return;
+      }
+      const incoming: ChapterMcqItem[] = (data.mcqs ?? []).map((m: ChapterMcqItem) => ({
+        ...m,
+        isAiFresh: true,
+      }));
+      if (incoming.length === 0) {
+        setFreshMcqError('No new questions returned. Please try again.');
+        return;
+      }
+      setFreshMcqsByCh((prev) => ({
+        ...prev,
+        [activeChapter.id]: replaceAll ? incoming : [...(prev[activeChapter.id] ?? []), ...incoming],
+      }));
+      if (replaceAll) {
+        setReplaceBaseByCh((prev) => ({ ...prev, [activeChapter.id]: true }));
+      }
+      seenMap[activeChapter.id] = Array.from(
+        new Set([...(seenMap[activeChapter.id] ?? []), ...incoming.map((m) => m.question)])
+      ).slice(-45);
+      writeSeenNcert(seenMap);
+    } catch {
+      setFreshMcqError('Network error generating fresh revision questions. Please retry.');
+    } finally {
+      setLoadingFreshMcqs(false);
+    }
+  };
+
   return (
-    <div className="space-y-5 animate-panel-in">
+    <div className="space-y-5 animate-panel-in min-w-0 max-w-full">
       {/* Subject-Colored Header + Mastery Bar */}
-      <div className={`no-print rounded-2xl bg-gradient-to-r ${theme.heroAccentClass} text-white p-5 sm:p-6 shadow-sm space-y-4`}>
+      <div className={`no-print rounded-2xl bg-gradient-to-r ${theme.heroAccentClass} text-white p-4 sm:p-6 shadow-sm space-y-4 min-w-0 overflow-hidden`}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-white/80">
@@ -216,7 +314,7 @@ export function NcertLearningHubView({
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300'
               }`}
             >
-              {sub.shortName} ({sub.code})
+              {sub.shortName.includes(`(${sub.code})`) ? sub.shortName : `${sub.shortName} (${sub.code})`}
             </button>
           );
         })}
@@ -252,9 +350,9 @@ export function NcertLearningHubView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Desktop Book-Style Chapter Rail */}
-        <div className="no-print hidden lg:block lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
+        {/* Desktop Book-Style Chapter Rail — expands fully to show all chapters */}
+        <div className="no-print hidden lg:block lg:col-span-4 min-w-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm">
           <div className={`h-1 w-full ${theme.stripClass}`} />
           <div className="p-4 space-y-3">
             <div className="relative">
@@ -300,7 +398,7 @@ export function NcertLearningHubView({
                   : 'No matching chapters found.'}
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[62vh] overflow-y-auto">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {chapters.map((ch) => {
                   const done = profile.completedChapters.includes(ch.id);
                   const chBookmarked = bookmarkedSet.has(ch.id);
@@ -349,10 +447,10 @@ export function NcertLearningHubView({
 
         {/* Reading Workspace */}
         {activeChapter && (
-          <div className="lg:col-span-8 space-y-5">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm print-surface">
+          <div className="lg:col-span-8 min-w-0 space-y-5">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-sm print-surface min-w-0">
               <div className={`h-1 w-full ${theme.stripClass}`} />
-              <div className="p-4 sm:p-6 space-y-6">
+              <div className="p-4 sm:p-6 space-y-6 min-w-0">
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
                   <div>
                     <div className={`text-xs font-semibold ${theme.textClass}`}>
@@ -469,11 +567,11 @@ export function NcertLearningHubView({
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-2.5">
                       Key Formulas, Equations &amp; Dates
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
                       {activeChapter.keyFormulasOrDates.map((f, i) => (
                         <div
                           key={i}
-                          className={`rounded-xl border ${theme.borderClass} ${theme.softBgClass} px-3.5 py-2.5 text-xs`}
+                          className={`rounded-xl border ${theme.borderClass} ${theme.softBgClass} px-3.5 py-2.5 text-xs min-w-0 overflow-x-auto`}
                         >
                           <MathContent content={f} />
                         </div>
@@ -511,52 +609,111 @@ export function NcertLearningHubView({
                     ))}
                   </div>
 
-                  {/* Chapter Quick MCQ Check */}
-                  {activeChapter.mcqs.map((q) => {
-                    const chosen = mcqChoice[q.id];
-                    const checked = mcqChecked[q.id];
-                    return (
-                      <div key={q.id} className="no-print rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-                        <div className={`text-xs font-bold ${theme.textClass}`}>
-                          Chapter Concept Check (MCQ)
-                        </div>
-                        <MathContent content={q.question} className="font-medium" />
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {q.options.map((opt, idx) => {
-                            const isRight = idx === q.correctIndex;
-                            let cls = 'border-slate-200 dark:border-slate-700';
-                            if (checked) {
-                              if (isRight) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40';
-                              else if (chosen === idx) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-950/40';
-                            } else if (chosen === idx) {
-                              cls = `${theme.borderClass} ${theme.softBgClass}`;
-                            }
-                            return (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => {
-                                  setMcqChoice((prev) => ({ ...prev, [q.id]: idx }));
-                                  if (!checked) {
-                                    setMcqChecked((prev) => ({ ...prev, [q.id]: true }));
-                                    onRecordQuizAttempt(idx === q.correctIndex ? 1 : 0, 1);
-                                  }
-                                }}
-                                className={`min-h-[44px] text-left px-3 py-2 rounded-xl border text-xs transition-colors ${cls}`}
-                              >
-                                <MathContent content={opt} />
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {checked && (
-                          <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-lg">
-                            <MathContent content={q.explanation} />
-                          </div>
-                        )}
+                  {/* Chapter Quick MCQ Check (with Fresh AI Questions) */}
+                  <div className="no-print space-y-3 pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Quick Revision MCQs ({activeRevisionMcqs.length})
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Fresh questions never repeat previously seen MCQs for this chapter.
+                        </p>
                       </div>
-                    );
-                  })}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={loadingFreshMcqs}
+                          onClick={() => void handleLoadFreshChapterMcqs(false)}
+                          className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1.5"
+                        >
+                          {loadingFreshMcqs ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                          Load More (+5 New)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loadingFreshMcqs}
+                          onClick={() => void handleLoadFreshChapterMcqs(true)}
+                          className="min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" /> New Revision Set
+                        </button>
+                      </div>
+                    </div>
+
+                    {freshMcqError && (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/40 p-2.5 text-xs text-rose-700 dark:text-rose-200">
+                        {freshMcqError}
+                      </div>
+                    )}
+
+                    {activeRevisionMcqs.map((q, qIdx) => {
+                      const chosen = mcqChoice[q.id];
+                      const checked = mcqChecked[q.id];
+                      return (
+                        <div key={q.id} className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className={`text-xs font-bold ${theme.textClass}`}>
+                              Concept Check Q{qIdx + 1}
+                            </div>
+                            {q.isAiFresh && (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                                Fresh Question
+                              </span>
+                            )}
+                          </div>
+                          <MathContent content={q.question} className="font-medium" />
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {q.options.map((opt, idx) => {
+                              const isRight = idx === q.correctIndex;
+                              let cls = 'border-slate-200 dark:border-slate-700';
+                              if (checked) {
+                                if (isRight) cls = 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40';
+                                else if (chosen === idx) cls = 'border-rose-500 bg-rose-50 dark:bg-rose-950/40';
+                              } else if (chosen === idx) {
+                                cls = `${theme.borderClass} ${theme.softBgClass}`;
+                              }
+                              return (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => {
+                                    const nextChoice = { ...mcqChoice, [q.id]: idx };
+                                    const nextChecked = { ...mcqChecked, [q.id]: true };
+                                    setMcqChoice(nextChoice);
+                                    if (!checked) {
+                                      setMcqChecked(nextChecked);
+                                      onRecordQuizAttempt(idx === q.correctIndex ? 1 : 0, 1);
+                                      const allDone = activeRevisionMcqs.every((m) => nextChecked[m.id]);
+                                      if (allDone && activeRevisionMcqs.length > 0) {
+                                        const right = activeRevisionMcqs.filter((m) => nextChoice[m.id] === m.correctIndex).length;
+                                        addStudyHistoryItem({
+                                          category: 'ncert-quiz',
+                                          subject: subjectCfg.shortName,
+                                          title: `${activeChapter.number}: ${activeChapter.title}`,
+                                          scoreLabel: `${right}/${activeRevisionMcqs.length}`,
+                                          scorePct: Math.round((right / activeRevisionMcqs.length) * 100),
+                                          summary: `Completed NCERT Quick Revision MCQ set (${activeRevisionMcqs.length} questions).`,
+                                        });
+                                      }
+                                    }
+                                  }}
+                                  className={`min-h-[44px] text-left px-3 py-2 rounded-xl border text-xs transition-colors ${cls}`}
+                                >
+                                  <MathContent content={opt} />
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {checked && (
+                            <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-lg">
+                              <MathContent content={q.explanation} />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Prev / Next Chapter Navigation */}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -13,6 +14,7 @@ import {
   FileDown,
   FileText,
   Info,
+  Loader2,
   Maximize2,
   Minimize2,
   Play,
@@ -29,17 +31,45 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { NCERT_CHAPTERS } from '../data/ncertCurriculum';
-import { AI_SET02_BENCHMARKS, EMBEDDED_SQPS } from '../data/pyqsAndSqps';
+import { AI_ALL_BENCHMARKS, EMBEDDED_SQPS } from '../data/pyqsAndSqps';
 import { SUBJECT_CONFIGS, SUBJECT_MAP } from '../data/subjectsAndDatesheet';
 import { getSubjectTheme } from '../utils/subjectTheme';
 import { MathContent } from './MathContent';
 import { PdfCanvasViewer, downloadPdfSafely, printCanvasPdfPages } from './PdfCanvasViewer';
+import type { ActivePaperJobInfo } from './SavedPapersView';
 import type { AiBenchmarkPaper, SavedPaper, StudentProfile, SubjectId } from '../types/boardmate';
 
 interface AiSqpGeneratorViewProps {
   profile: StudentProfile;
   initialSubject?: SubjectId;
   savedPapers: SavedPaper[];
+  activeJob: ActivePaperJobInfo | null;
+  jobError: string | null;
+  lastCompletedPaper: SavedPaper | null;
+  onClearJobError: () => void;
+  onStartBackgroundPaper: (params: {
+    subject: string;
+    subjectCode: string;
+    mode: 'Board Simulator' | 'Practice Paper' | 'Challenge Paper';
+    setLabel: 'Set A' | 'Set B' | 'Set C';
+    scope: string;
+    difficulty: string;
+    pyqStyle?: 'balanced' | 'pyq-heavy' | 'diagrams-focus';
+    totalMarks: number;
+    durationMinutes: number;
+    chapters: string[];
+    questionTypes: string[];
+    includeMarkingScheme: boolean;
+  }) => void;
+  onStartBackgroundDrill: (params: {
+    subject: string;
+    subjectShort: string;
+    chapter: string;
+    difficulty: string;
+    count: number;
+  }) => void;
+  onCancelJob: () => void;
+  onOpenSavedPapers: () => void;
   onSavePaper: (paper: Omit<SavedPaper, 'id' | 'uid' | 'createdAtMs'>) => void;
   onDeletePaper: (id: string) => void;
   onToast: (title: string, tone?: 'success' | 'info' | 'warning' | 'error') => void;
@@ -102,6 +132,14 @@ export function AiSqpGeneratorView({
   profile,
   initialSubject,
   savedPapers,
+  activeJob,
+  jobError,
+  lastCompletedPaper,
+  onClearJobError,
+  onStartBackgroundPaper,
+  onStartBackgroundDrill,
+  onCancelJob,
+  onOpenSavedPapers,
   onSavePaper,
   onDeletePaper,
   onToast,
@@ -116,6 +154,7 @@ export function AiSqpGeneratorView({
   const [setLabel, setSetLabel] = useState<'Set A' | 'Set B' | 'Set C'>('Set A');
   const [scope, setScope] = useState('Full Syllabus (80M)');
   const [difficulty, setDifficulty] = useState('Exact Board Level');
+  const [pyqStyle, setPyqStyle] = useState<'balanced' | 'pyq-heavy' | 'diagrams-focus'>('balanced');
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
   const [selectedQTypes, setSelectedQTypes] = useState<string[]>([
     'MCQs',
@@ -132,19 +171,45 @@ export function AiSqpGeneratorView({
   const [drillCount, setDrillCount] = useState(10);
 
   // Output & Viewer Controls
-  const [loading, setLoading] = useState(false);
+  const loading = Boolean(activeJob);
+  const aiError = jobError;
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
   const [lastAiAction, setLastAiAction] = useState<'paper' | 'drill' | null>(null);
   const [paperTitle, setPaperTitle] = useState('');
   const [paperContent, setPaperContent] = useState('');
   const [markingSchemeContent, setMarkingSchemeContent] = useState('');
   const [showMS, setShowMS] = useState(false);
+  const [jobNowMs, setJobNowMs] = useState(() => Date.now());
+  const seenPaperIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!activeJob) return;
+    const t = window.setInterval(() => setJobNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [activeJob]);
+
+  useEffect(() => {
+    if (lastCompletedPaper && lastCompletedPaper.id !== seenPaperIdRef.current) {
+      seenPaperIdRef.current = lastCompletedPaper.id;
+      setPaperTitle(lastCompletedPaper.title);
+      setPaperContent(lastCompletedPaper.paperContent);
+      setMarkingSchemeContent(lastCompletedPaper.markingSchemeContent || '');
+      setShowMS(false);
+      setActiveBenchmarkPdf(null);
+      setSecondsLeft(lastCompletedPaper.durationMinutes * 60);
+      setTimerRunning(false);
+      setMobilePane('preview');
+    }
+  }, [lastCompletedPaper]);
   const [splitView, setSplitView] = useState(false);
   const [fullScreen, setFullScreen] = useState(false);
-  const [printTarget, setPrintTarget] = useState<'paper' | 'ms' | 'answer-sheet'>('paper');
+  const [printTarget, setPrintTarget] = useState<'paper' | 'ms'>('paper');
+  const paperScrollRef = useRef<HTMLDivElement | null>(null);
+  const paperTopRef = useRef<HTMLDivElement | null>(null);
+  const msSectionRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollTargetRef = useRef<'paper' | 'ms' | null>(null);
 
-  // Set 02 Benchmark PDF Preview inside Right Canvas
+  // Ready-to-use Practice PDFs (Sets 01, 02, 03) Preview inside Right Canvas
   const [activeBenchmarkPdf, setActiveBenchmarkPdf] = useState<AiBenchmarkPaper | null>(null);
   const [benchZoom, setBenchZoom] = useState(100);
   const [benchPages, setBenchPages] = useState(0);
@@ -198,10 +263,32 @@ export function AiSqpGeneratorView({
     ];
   }, [subjectId]);
 
-  const matchedBenchmark = useMemo(
-    () => AI_SET02_BENCHMARKS.find((b) => b.subjectId === subjectId),
+  const matchedBenchmarks = useMemo(
+    () =>
+      AI_ALL_BENCHMARKS.filter((b) => b.subjectId === subjectId).sort((a, b) =>
+        (a.setNumber ?? '02').localeCompare(b.setNumber ?? '02')
+      ),
     [subjectId]
   );
+
+  const groupedBenchmarks = useMemo(() => {
+    const order: SubjectId[] = ['maths-std', 'science', 'sst', 'english', 'hindi-a'];
+    return order
+      .map((sid) => {
+        const items = AI_ALL_BENCHMARKS.filter((b) => b.subjectId === sid).sort((a, b) =>
+          (a.setNumber ?? '02').localeCompare(b.setNumber ?? '02')
+        );
+        if (items.length === 0) return null;
+        return {
+          subjectId: sid,
+          label: items[0].subjectLabel,
+          pagesRange: `${Math.min(...items.map((x) => x.pages))}–${Math.max(...items.map((x) => x.pages))}p`,
+          maxMarks: items[0].maxMarks,
+          items,
+        };
+      })
+      .filter((g): g is NonNullable<typeof g> => Boolean(g));
+  }, []);
 
   useEffect(() => {
     const nextChapters = NCERT_CHAPTERS.filter((c) => c.subjectId === subjectId);
@@ -244,92 +331,89 @@ export function AiSqpGeneratorView({
 
   const { marks: activeMarks, duration: activeDuration } = computeMarksAndDuration();
 
-  const handleGeneratePaper = async () => {
-    setLoading(true);
-    setAiError(null);
+  const handleGeneratePaper = () => {
+    onClearJobError();
     setLastAiAction('paper');
     setActiveBenchmarkPdf(null);
     setMobilePane('preview');
-    try {
-      const res = await fetch('/api/ai/sample-paper', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subject: subjectCfg.name,
-          mode,
-          setLabel,
-          scope,
-          difficulty,
-          totalMarks: activeMarks,
-          durationMinutes: activeDuration,
-          chapters: selectedChapters,
-          questionTypes: selectedQTypes,
-          includeMarkingScheme: includeMS,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg = data.message || 'Failed to generate sample paper.';
-        setAiError(msg);
-        onToast(msg, 'error');
-        return;
-      }
-      const nextTitle = `${subjectCfg.name} (${subjectCfg.code}) · ${mode} ${setLabel}`;
-      setPaperTitle(nextTitle);
-      setPaperContent(data.paperContent);
-      setMarkingSchemeContent(data.markingSchemeContent || '');
-      setShowMS(false);
-      setSecondsLeft(activeDuration * 60);
-      setTimerRunning(false);
-      onToast(`${nextTitle} generated!`, 'success');
-    } catch {
-      const msg = 'Network error contacting AI generator. Check server status and retry.';
-      setAiError(msg);
-      onToast(msg, 'error');
-    } finally {
-      setLoading(false);
-    }
+    onStartBackgroundPaper({
+      subject: subjectCfg.name,
+      subjectCode: subjectCfg.code,
+      mode,
+      setLabel,
+      scope,
+      difficulty,
+      pyqStyle,
+      totalMarks: activeMarks,
+      durationMinutes: activeDuration,
+      chapters: selectedChapters,
+      questionTypes: selectedQTypes,
+      includeMarkingScheme: includeMS,
+    });
   };
 
-  const handleGenerateChapterDrill = async () => {
+  const handleGenerateChapterDrill = () => {
     if (!drillChapter) return;
-    setLoading(true);
-    setAiError(null);
+    onClearJobError();
     setLastAiAction('drill');
     setActiveBenchmarkPdf(null);
-    try {
-      const res = await fetch('/api/ai/chapter-practice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subject: subjectCfg.name,
-          chapter: drillChapter,
-          difficulty: drillDifficulty,
-          count: drillCount,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg = data.message || 'Failed to generate chapter practice.';
-        setAiError(msg);
-        onToast(msg, 'error');
-        return;
-      }
-      setPaperTitle(`${subjectCfg.shortName} · ${drillChapter} (${drillCount} Qs · ${drillDifficulty})`);
-      setPaperContent(data.questionsContent);
-      setMarkingSchemeContent(data.markingSchemeContent || '');
-      setShowMS(false);
-      onToast('Chapter practice questions ready!', 'success');
-    } catch {
-      const msg = 'Network error generating chapter practice. Please retry.';
-      setAiError(msg);
-      onToast(msg, 'error');
-    } finally {
-      setLoading(false);
+    onStartBackgroundDrill({
+      subject: subjectCfg.name,
+      subjectShort: subjectCfg.shortName,
+      chapter: drillChapter,
+      difficulty: drillDifficulty,
+      count: drillCount,
+    });
+  };
+
+  const scrollToPaperTop = () => {
+    if (paperScrollRef.current) {
+      paperScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (!fullScreen) {
+      paperTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
 
-  const handlePrintPdf = (target: 'paper' | 'ms' | 'answer-sheet') => {
+  const scrollToMsSection = () => {
+    const container = paperScrollRef.current;
+    const target = msSectionRef.current;
+    if (!target) return;
+    if (container && !splitView) {
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const nextTop = Math.max(0, container.scrollTop + (targetRect.top - containerRect.top) - 16);
+      container.scrollTo({ top: nextTop, behavior: 'smooth' });
+    }
+    if (!fullScreen) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingScrollTargetRef.current) return;
+    const target = pendingScrollTargetRef.current;
+    if (target === 'ms' && (!showMS || !markingSchemeContent)) return;
+    pendingScrollTargetRef.current = null;
+    const timer = window.setTimeout(() => {
+      if (target === 'ms') scrollToMsSection();
+      else scrollToPaperTop();
+    }, 60);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showMS, splitView, markingSchemeContent]);
+
+  const handleJumpToMS = () => {
+    if (!markingSchemeContent) return;
+    if (!showMS) {
+      pendingScrollTargetRef.current = 'ms';
+      setShowMS(true);
+    } else {
+      scrollToMsSection();
+    }
+  };
+
+  const handlePrintPdf = (target: 'paper' | 'ms') => {
     setPrintTarget(target);
     if (target === 'ms') setShowMS(true);
     window.setTimeout(() => {
@@ -355,11 +439,12 @@ export function AiSqpGeneratorView({
   };
 
   const handleDownloadBenchmark = async (bench: AiBenchmarkPaper) => {
+    const setNum = bench.setNumber ?? '02';
     try {
-      await downloadPdfSafely(bench.pdfUrl, `BoardMate-Set02-${bench.code}-2026-27.pdf`);
-      onToast(`Downloaded ${bench.subjectLabel} Set 02 PDF`, 'success');
+      await downloadPdfSafely(bench.pdfUrl, `BoardMate-Set${setNum}-${bench.code}-2026-27.pdf`);
+      onToast(`Downloaded ${bench.subjectLabel} Set ${setNum} PDF`, 'success');
     } catch {
-      onToast('Could not download the Set 02 PDF.', 'error');
+      onToast(`Could not download the Set ${setNum} PDF.`, 'error');
     }
   };
 
@@ -367,80 +452,119 @@ export function AiSqpGeneratorView({
     // 1. Active Benchmark PDF Preview
     if (activeBenchmarkPdf) {
       const bTheme = getSubjectTheme(activeBenchmarkPdf.subjectId);
-      return (
+      const pdfNode = (
         <div
           className={
             fullScreen
-              ? 'fixed inset-0 z-50 bg-slate-900 flex flex-col'
+              ? 'fixed inset-0 z-[100] h-[100dvh] w-screen bg-slate-100 dark:bg-slate-950 flex flex-col'
               : 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col h-[76dvh] lg:h-[820px] shadow-sm'
           }
         >
-          <div className="no-print px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/95 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="min-w-0 flex items-center gap-2.5">
-              <div className={`w-2 h-8 rounded-full shrink-0 ${bTheme.stripClass}`} />
-              <div className="min-w-0">
-                <div className={`text-[11px] font-semibold ${bTheme.textClass}`}>
-                  {activeBenchmarkPdf.setTag} · {benchPages || activeBenchmarkPdf.pages} Pages · {activeBenchmarkPdf.maxMarks}M
+          {/* Clean 2-Row Responsive Header (Title + Window Controls | Zoom + Actions) */}
+          <div className="no-print px-3 sm:px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3">
+            {/* Row 1: Title + Fullscreen/Close */}
+            <div className="min-w-0 flex items-center justify-between gap-2 sm:flex-1">
+              <div className="min-w-0 flex items-center gap-2.5">
+                <div className={`w-1.5 h-8 rounded-full shrink-0 ${bTheme.stripClass}`} />
+                <div className="min-w-0">
+                  <div className={`text-[11px] font-semibold truncate ${bTheme.textClass}`}>
+                    {activeBenchmarkPdf.setTag} · {benchPages || activeBenchmarkPdf.pages} Pages · {activeBenchmarkPdf.maxMarks}M
+                  </div>
+                  <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {activeBenchmarkPdf.title}
+                  </div>
                 </div>
-                <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                  {activeBenchmarkPdf.title}
-                </div>
+              </div>
+
+              {/* Mobile-only right-aligned Window Controls */}
+              <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFullScreen((f) => !f)}
+                  className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center"
+                  title={fullScreen ? 'Exit full screen' : 'Full screen'}
+                  aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+                >
+                  {fullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveBenchmarkPdf(null);
+                    setFullScreen(false);
+                  }}
+                  className="min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-rose-600 inline-flex items-center justify-center"
+                  title="Close preview"
+                  aria-label="Close preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
-              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 shrink-0">
+            {/* Row 2 (mobile) / Right Side (desktop): Zoom + Download + Print + Window Controls */}
+            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-0.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setBenchZoom((z) => Math.max(60, z - 15))}
-                  className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  className="min-h-[30px] min-w-[30px] rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center"
                   title="Zoom out"
+                  aria-label="Zoom out"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
-                <span className="text-xs font-mono-num px-2 text-slate-700 dark:text-slate-200">{benchZoom}%</span>
+                <span className="text-xs font-mono-num font-semibold px-2 text-slate-700 dark:text-slate-200 min-w-[44px] text-center">
+                  {benchZoom}%
+                </span>
                 <button
                   type="button"
                   onClick={() => setBenchZoom((z) => Math.min(180, z + 15))}
-                  className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  className="min-h-[30px] min-w-[30px] rounded-md hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center"
                   title="Zoom in"
+                  aria-label="Zoom in"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => handleDownloadBenchmark(activeBenchmarkPdf)}
-                className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" /> Download
-              </button>
-              <button
-                type="button"
-                onClick={() => printCanvasPdfPages(benchContainerRef.current, activeBenchmarkPdf.title)}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Printer className="w-3.5 h-3.5" /> Print
-              </button>
-              <button
-                type="button"
-                onClick={() => setFullScreen((f) => !f)}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0"
-                title="Toggle full screen"
-              >
-                {fullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveBenchmarkPdf(null);
-                  setFullScreen(false);
-                }}
-                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:text-rose-600 shrink-0"
-                title="Close preview"
-              >
-                <X className="w-4 h-4" />
-              </button>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadBenchmark(activeBenchmarkPdf)}
+                  className="min-h-[34px] px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printCanvasPdfPages(benchContainerRef.current, activeBenchmarkPdf.title)}
+                  className="min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFullScreen((f) => !f)}
+                  className="hidden sm:inline-flex min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 items-center justify-center"
+                  title={fullScreen ? 'Exit full screen' : 'Full screen'}
+                  aria-label={fullScreen ? 'Exit full screen' : 'Full screen'}
+                >
+                  {fullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveBenchmarkPdf(null);
+                    setFullScreen(false);
+                  }}
+                  className="hidden sm:inline-flex min-h-[34px] min-w-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:text-rose-600 items-center justify-center"
+                  title="Close preview"
+                  aria-label="Close preview"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -452,6 +576,57 @@ export function AiSqpGeneratorView({
               containerRef={benchContainerRef}
               onRenderReady={({ numPages }) => setBenchPages(numPages)}
             />
+          </div>
+        </div>
+      );
+      return fullScreen ? createPortal(pdfNode, document.body) : pdfNode;
+    }
+
+    // 1.5 Active Background Generation Progress View
+    if (activeJob && !activeBenchmarkPdf) {
+      const elapsedSec = Math.max(0, Math.floor((jobNowMs - activeJob.startedAtMs) / 1000));
+      const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+      const ss = String(elapsedSec % 60).padStart(2, '0');
+      const stageLabel =
+        elapsedSec < 10
+          ? 'Loading 2024–2026 CBSE PYQ & diagram blueprint bank...'
+          : elapsedSec < 26
+            ? 'Drafting board-level PYQ variants, proofs & case studies...'
+            : elapsedSec < 44
+              ? 'Drawing crisp geometric, ray, circuit & chart SVGs...'
+              : 'Verifying calculations & finalizing step-wise Marking Scheme...';
+      return (
+        <div className="rounded-2xl border border-blue-200 dark:border-blue-500/40 bg-white dark:bg-slate-900 p-6 sm:p-10 flex flex-col items-center justify-center text-center min-h-[460px] lg:min-h-[600px] shadow-sm space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-500/40 flex items-center justify-center">
+            <Loader2 className="w-8 h-8 text-[#2563EB] dark:text-cyan-300 animate-spin" />
+          </div>
+          <div className="space-y-1.5 max-w-md">
+            <div className="text-xs font-mono-num font-bold text-[#2563EB] dark:text-cyan-300">
+              Generating in Background · {mm}:{ss}
+            </div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">{activeJob.title}</h3>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {stageLabel}
+            </p>
+          </div>
+          <div className="w-full max-w-sm rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 text-[11px] text-slate-600 dark:text-slate-300">
+            <strong>Full Quality Preserved:</strong> You can switch to NCERT Hub, SST Map Lab, or Dashboard while this generates — it will auto-save with its Marking Scheme in <strong>Saved Papers</strong>.
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenSavedPapers}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-semibold"
+            >
+              Go to Saved Papers ({savedPapers.length})
+            </button>
+            <button
+              type="button"
+              onClick={onCancelJob}
+              className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-rose-600"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       );
@@ -523,7 +698,7 @@ export function AiSqpGeneratorView({
                 </div>
               )}
 
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+              <div className="flex flex-col items-center justify-center gap-2.5 pt-1">
                 <button
                   type="button"
                   disabled={loading}
@@ -533,14 +708,22 @@ export function AiSqpGeneratorView({
                   <Sparkles className="w-4 h-4" />
                   {loading ? 'Generating Paper...' : `Generate ${subjectCfg.shortName} ${setLabel}`}
                 </button>
-                {matchedBenchmark && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveBenchmarkPdf(matchedBenchmark)}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  >
-                    <FileText className="w-4 h-4" /> Open Ready Set 02 PDF
-                  </button>
+                {matchedBenchmarks.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Ready to use:
+                    </span>
+                    {matchedBenchmarks.map((bench) => (
+                      <button
+                        key={bench.id}
+                        type="button"
+                        onClick={() => setActiveBenchmarkPdf(bench)}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${theme.borderClass} ${theme.softBgClass} ${theme.textClass} hover:opacity-90`}
+                      >
+                        <FileText className="w-3.5 h-3.5" /> {bench.setTag}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
 
@@ -554,11 +737,11 @@ export function AiSqpGeneratorView({
     }
 
     // 3. Generated Paper Live Preview (Authentic White Printable Sheet inside Desk Frame)
-    return (
+    const generatedNode = (
       <div
         className={
           fullScreen
-            ? 'fixed inset-0 z-50 bg-slate-200 dark:bg-slate-950 flex flex-col'
+            ? 'fixed inset-0 z-[100] h-[100dvh] w-screen bg-slate-200 dark:bg-slate-950 flex flex-col'
             : 'rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950/70 overflow-hidden shadow-sm flex flex-col'
         }
       >
@@ -610,16 +793,45 @@ export function AiSqpGeneratorView({
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={scrollToPaperTop}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              title="Scroll back to top of Question Paper"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#2563EB]" /> Paper
+            </button>
+
             {markingSchemeContent && (
               <>
                 <button
                   type="button"
-                  onClick={() => setShowMS((s) => !s)}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                  onClick={handleJumpToMS}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                    showMS
+                      ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100'
+                  }`}
+                  title="Show and scroll to Marking Scheme"
                 >
-                  {showMS ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  {showMS ? 'Hide MS' : 'Show MS'}
+                  <Eye className="w-3.5 h-3.5" />
+                  MS
                 </button>
+                {showMS && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMS(false);
+                      setSplitView(false);
+                      scrollToPaperTop();
+                    }}
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-white shrink-0"
+                    title="Hide Marking Scheme"
+                    aria-label="Hide Marking Scheme"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -662,14 +874,6 @@ export function AiSqpGeneratorView({
 
             <button
               type="button"
-              onClick={() => handlePrintPdf('answer-sheet')}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              Booklet
-            </button>
-
-            <button
-              type="button"
               onClick={() => setFullScreen((f) => !f)}
               aria-label="Toggle full screen"
               className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0"
@@ -681,59 +885,54 @@ export function AiSqpGeneratorView({
 
         {/* Desk Canvas Wrapping Crisp Printable Sheet */}
         <div
-          className={`p-3 sm:p-5 lg:p-6 overflow-y-auto print-surface ${
+          ref={paperScrollRef}
+          className={`p-3 sm:p-5 lg:p-6 overflow-y-auto print-surface scroll-smooth ${
             fullScreen ? 'flex-1' : 'max-h-[78vh]'
           }`}
         >
           <div className="mx-auto max-w-[900px] rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-7 md:p-8 print-surface">
-            {printTarget === 'answer-sheet' ? (
-              <div className="space-y-4">
-                <div className="border-b-2 border-slate-900 dark:border-slate-200 pb-3 text-center">
-                  <h2 className="text-lg font-bold">BOARDMATE 10 — CBSE BOARD PRACTICE ANSWER BOOKLET</h2>
-                  <p className="text-xs">Subject: {paperTitle} | Roll No: _______________ | Date: ___________</p>
-                </div>
-                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 text-xs border border-slate-300 p-3">
-                  {Array.from({ length: 20 }, (_, i) => (
-                    <div key={i} className="flex items-center justify-between border-b border-slate-200 py-1">
-                      <span className="font-mono-num">Q{i + 1}:</span>
-                      <span>( &nbsp; )</span>
-                    </div>
-                  ))}
-                </div>
-                {Array.from({ length: 18 }, (_, i) => (
-                  <div key={i} className="border-b border-slate-300 h-7" />
-                ))}
+            <div
+              className={
+                splitView && showMS && markingSchemeContent
+                  ? 'grid grid-cols-1 lg:grid-cols-2 gap-6 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800'
+                  : 'space-y-8'
+              }
+            >
+              <div ref={paperTopRef} className={`scroll-mt-4 ${printTarget === 'ms' ? 'no-print' : ''}`}>
+                <MathContent content={paperContent} className="boardmate-paper" />
               </div>
-            ) : (
-              <div
-                className={
-                  splitView && showMS && markingSchemeContent
-                    ? 'grid grid-cols-1 lg:grid-cols-2 gap-6 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800'
-                    : 'space-y-8'
-                }
-              >
-                <div className={printTarget === 'ms' ? 'no-print' : ''}>
-                  <MathContent content={paperContent} className="boardmate-paper" />
-                </div>
 
-                {showMS && markingSchemeContent && (
-                  <div
-                    className={`${splitView ? 'lg:pl-6' : 'pt-6 border-t-2 border-emerald-600/40 print-page-break'} ${
-                      printTarget === 'paper' ? 'no-print' : ''
-                    }`}
-                  >
-                    <div className="mb-3 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              {showMS && markingSchemeContent && (
+                <div
+                  ref={msSectionRef}
+                  className={`scroll-mt-4 ${splitView ? 'lg:pl-6' : 'pt-6 border-t-2 border-emerald-600/40 print-page-break'} ${
+                    printTarget === 'paper' ? 'no-print' : ''
+                  }`}
+                >
+                  <div className="no-print mb-3 flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                       Step-Wise Marking Scheme &amp; Detailed Solutions
                     </div>
-                    <MathContent content={markingSchemeContent} className="boardmate-paper" />
+                    <button
+                      type="button"
+                      onClick={scrollToPaperTop}
+                      className="text-xs font-semibold text-[#2563EB] dark:text-cyan-300 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      ↑ Back to Paper
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
+                  <div className="hidden print:block mb-3 text-xs font-bold uppercase tracking-wider text-emerald-700">
+                    Step-Wise Marking Scheme &amp; Detailed Solutions
+                  </div>
+                  <MathContent content={markingSchemeContent} className="boardmate-paper" />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
     );
+    return fullScreen ? createPortal(generatedNode, document.body) : generatedNode;
   };
 
   return (
@@ -756,7 +955,7 @@ export function AiSqpGeneratorView({
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                Print-ready CBSE 2026–27 papers with MathJax, SVG diagrams &amp; Set 02 benchmarks.
+                Print-ready CBSE 2026–27 papers with MathJax, SVG diagrams &amp; Sets 01–03 PDFs.
               </p>
             </div>
           </div>
@@ -780,6 +979,13 @@ export function AiSqpGeneratorView({
                 {t.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={onOpenSavedPapers}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg text-[#2563EB] dark:text-cyan-300 hover:bg-white/70 dark:hover:bg-slate-900/60 whitespace-nowrap shrink-0"
+            >
+              Saved Page →
+            </button>
           </div>
         </div>
       </div>
@@ -924,6 +1130,37 @@ export function AiSqpGeneratorView({
                   </select>
                 </label>
 
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    CBSE PYQ &amp; Diagram Focus
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+                    {(
+                      [
+                        { id: 'balanced', label: 'Balanced' },
+                        { id: 'pyq-heavy', label: 'PYQ Heavy' },
+                        { id: 'diagrams-focus', label: 'Diagrams+' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPyqStyle(opt.id)}
+                        className={`min-h-[34px] rounded-lg text-[11px] font-semibold transition-all ${
+                          pyqStyle === opt.id
+                            ? 'bg-white dark:bg-slate-900 text-[#2563EB] dark:text-cyan-300 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    Pulls authentic 2024–26 CBSE PYQ archetypes &amp; verified numeric variants with crisp SVG diagrams (BPT, tangents, shaded segments, 3D solids, ray/circuit &amp; map outlines).
+                  </p>
+                </div>
+
                 {/* 4. Marking Scheme Switch */}
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3.5 py-2.5 cursor-pointer">
                   <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
@@ -1046,58 +1283,73 @@ export function AiSqpGeneratorView({
                     <div className="flex items-start gap-2 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
                       <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                       <span>
-                        Live AI needs server key configuration. Ready <strong>Set 02 PDFs</strong> below work offline anytime.
+                        Live AI needs server key configuration. Ready <strong>Sets 01–03 PDFs</strong> below work offline anytime.
                       </span>
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Ready Set 02 Benchmark PDFs */}
+              {/* Ready-to-Use Practice PDFs (Sets 01, 02, 03) */}
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      Ready Set 02 PDFs
+                      Ready Practice PDFs (Sets 01–03)
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      AI-crafted practice benchmarks · 2026–27
+                      15 ready-to-use 2026–27 SQPs · 3 sets per subject
                     </p>
                   </div>
                   <BookOpen className="w-4 h-4 text-slate-400 shrink-0" />
                 </div>
 
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {AI_SET02_BENCHMARKS.map((bench) => {
-                    const isActive = activeBenchmarkPdf?.id === bench.id;
-                    const bTheme = getSubjectTheme(bench.subjectId);
+                  {groupedBenchmarks.map((group) => {
+                    const bTheme = getSubjectTheme(group.subjectId);
+                    const hasActive = group.items.some((it) => it.id === activeBenchmarkPdf?.id);
                     return (
-                      <button
-                        key={bench.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveBenchmarkPdf(bench);
-                          setMobilePane('preview');
-                        }}
-                        className={`w-full py-2.5 px-2 first:pt-1 last:pb-1 flex items-center justify-between gap-3 text-left rounded-lg transition-colors ${
-                          isActive ? bTheme.softBgClass : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                        }`}
+                      <div
+                        key={group.subjectId}
+                        className={`py-2.5 first:pt-1 last:pb-1 space-y-2 ${hasActive ? '' : ''}`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <span className={`w-1.5 h-6 rounded-full shrink-0 ${bTheme.stripClass}`} />
-                          <div className="min-w-0">
-                            <div className={`text-xs font-semibold truncate ${isActive ? bTheme.textClass : 'text-slate-900 dark:text-white'}`}>
-                              {bench.subjectLabel}
-                            </div>
-                            <div className="text-[10px] font-mono-num text-slate-500">
-                              {bench.pages} pages · {bench.maxMarks}M
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`w-1.5 h-5 rounded-full shrink-0 ${bTheme.stripClass}`} />
+                            <div className="min-w-0">
+                              <div className={`text-xs font-semibold truncate ${hasActive ? bTheme.textClass : 'text-slate-900 dark:text-white'}`}>
+                                {group.label}
+                              </div>
+                              <div className="text-[10px] font-mono-num text-slate-500">
+                                {group.pagesRange} · {group.maxMarks}M · 3 Sets
+                              </div>
                             </div>
                           </div>
                         </div>
-                        <span className={`text-[11px] font-semibold shrink-0 ${bTheme.textClass}`}>
-                          {isActive ? 'Open' : 'View'}
-                        </span>
-                      </button>
+
+                        <div className="grid grid-cols-3 gap-1.5 pl-3.5">
+                          {group.items.map((bench) => {
+                            const isActive = activeBenchmarkPdf?.id === bench.id;
+                            return (
+                              <button
+                                key={bench.id}
+                                type="button"
+                                onClick={() => {
+                                  setActiveBenchmarkPdf(bench);
+                                  setMobilePane('preview');
+                                }}
+                                className={`min-h-[34px] px-2 py-1 rounded-lg border text-[11px] font-semibold transition-all whitespace-nowrap ${
+                                  isActive
+                                    ? `${bTheme.stripClass} text-white border-transparent shadow-sm`
+                                    : `border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 ${bTheme.textClass} hover:bg-slate-100 dark:hover:bg-slate-800`
+                                }`}
+                              >
+                                {bench.setTag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -1229,7 +1481,20 @@ export function AiSqpGeneratorView({
       )}
 
       {generatorTab === 'saved' && (
-        <div className="no-print grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="no-print space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 text-xs">
+            <span className="text-slate-600 dark:text-slate-300">
+              All generated papers auto-save with their Marking Scheme (MS).
+            </span>
+            <button
+              type="button"
+              onClick={onOpenSavedPapers}
+              className="font-semibold text-[#2563EB] dark:text-cyan-300 hover:underline whitespace-nowrap"
+            >
+              Open Full Saved Papers Library →
+            </button>
+          </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {savedPapers.length === 0 ? (
             <div className="md:col-span-2 lg:col-span-3 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-12 text-center space-y-2">
               <div className="mx-auto w-11 h-11 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center">
@@ -1303,6 +1568,7 @@ export function AiSqpGeneratorView({
               );
             })
           )}
+        </div>
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { AlertTriangle, FileText, RefreshCw } from 'lucide-react';
+import { PaperExamTimer } from './PaperExamTimer';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -90,6 +91,8 @@ interface PdfCanvasViewerProps {
   zoomPercent?: number;
   containerRef?: React.RefObject<HTMLDivElement | null>;
   onRenderReady?: (info: { numPages: number }) => void;
+  showTimer?: boolean;
+  defaultTimerMinutes?: number;
 }
 
 export function PdfCanvasViewer({
@@ -99,6 +102,8 @@ export function PdfCanvasViewer({
   zoomPercent = 100,
   containerRef,
   onRenderReady,
+  showTimer = true,
+  defaultTimerMinutes,
 }: PdfCanvasViewerProps) {
   const internalHostRef = useRef<HTMLDivElement | null>(null);
   const pagesHostRef = containerRef ?? internalHostRef;
@@ -236,19 +241,22 @@ export function PdfCanvasViewer({
   }
 
   return (
-    <div className="relative p-4 md:p-6 space-y-4">
-      {loading && (
-        <div className="sticky top-2 z-10 mx-auto max-w-sm rounded-lg border border-blue-200 dark:border-blue-900 bg-white/95 dark:bg-slate-900/95 px-4 py-2.5 shadow-sm flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200">
-          <FileText className="w-4 h-4 text-[#2563EB] animate-pulse shrink-0" />
-          <span>
-            {totalPages > 0
-              ? `Rendering Page ${Math.min(renderedCount + 1, totalPages)} of ${totalPages}...`
-              : 'Loading PDF pages cleanly onto canvas...'}
-          </span>
-        </div>
-      )}
+    <div className="relative min-h-full flex flex-col">
+      {showTimer && <PaperExamTimer title={title} defaultMinutes={defaultTimerMinutes} />}
+      <div className="relative p-4 md:p-6 space-y-4">
+        {loading && (
+          <div className="sticky top-12 z-10 mx-auto max-w-sm rounded-lg border border-blue-200 dark:border-blue-900 bg-white/95 dark:bg-slate-900/95 px-4 py-2.5 shadow-sm flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200">
+            <FileText className="w-4 h-4 text-[#2563EB] animate-pulse shrink-0" />
+            <span>
+              {totalPages > 0
+                ? `Rendering Page ${Math.min(renderedCount + 1, totalPages)} of ${totalPages}...`
+                : 'Loading PDF pages cleanly onto canvas...'}
+            </span>
+          </div>
+        )}
 
-      <div ref={pagesHostRef} className="space-y-4" aria-label={title} />
+        <div ref={pagesHostRef} className="space-y-4" aria-label={title} />
+      </div>
     </div>
   );
 }
