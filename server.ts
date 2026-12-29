@@ -106,6 +106,20 @@ function mapGeminiError(err: unknown): { status: number; code: string; message: 
       message: 'Gemini API key is not configured on the server. Set GEMINI_API_KEY in Settings > Secrets to use live AI features.',
     };
   }
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('free tier is not available') ||
+    lower.includes('set up billing') ||
+    lower.includes('upgrade to the paid tier') ||
+    lower.includes('project-unavailable')
+  ) {
+    return {
+      status: 403,
+      code: 'BILLING_REQUIRED',
+      message:
+        'Your API key is detected, but the Gemini API free tier is not available for this project. Enable billing at aistudio.google.com/billing or select a billing-enabled key in Settings > Secrets.',
+    };
+  }
   if (msg.includes('401') || msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
     return {
       status: 403,
